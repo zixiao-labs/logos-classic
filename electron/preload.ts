@@ -2351,6 +2351,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       const handler = (_: Electron.IpcRendererEvent, sessionId: string) => callback(sessionId)
       ipcRenderer.on('debug:activeSessionChanged', handler)
       return () => ipcRenderer.removeListener('debug:activeSessionChanged', handler)
+    },
+
+    onRunInTerminal: (callback: (data: { sessionId: string; terminalId: string; title: string }) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, data: { sessionId: string; terminalId: string; title: string }) => callback(data)
+      ipcRenderer.on('debug:runInTerminal', handler)
+      return () => ipcRenderer.removeListener('debug:runInTerminal', handler)
     }
   },
 
@@ -3597,6 +3603,7 @@ declare global {
         onWatchRemoved: (callback: (watchId: string) => void) => () => void
         onWatchUpdated: (callback: (watch: WatchExpression) => void) => () => void
         onActiveSessionChanged: (callback: (sessionId: string) => void) => () => void
+        onRunInTerminal: (callback: (data: { sessionId: string; terminalId: string; title: string }) => void) => () => void
 
         // 活动文件管理
         setActiveFile: (filePath: string | null) => Promise<{ success: boolean }>

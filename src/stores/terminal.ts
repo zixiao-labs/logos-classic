@@ -29,14 +29,16 @@ export const useTerminalStore = defineStore('terminal', {
     /**
      * 创建新终端标签
      */
-    createTab(name?: string, cwd?: string): TerminalTab {
-      const id = generateId()
+    createTab(name?: string, cwd?: string, options?: { externalPty?: boolean; initialCommand?: string; id?: string }): TerminalTab {
+      const id = options?.id || generateId()
       const tab: TerminalTab = {
         id,
         name: name || `终端 ${this.tabs.length + 1}`,
         cwd,
         connected: false,
-        createdAt: Date.now()
+        createdAt: Date.now(),
+        externalPty: options?.externalPty,
+        initialCommand: options?.initialCommand
       }
 
       this.tabs.push(tab)

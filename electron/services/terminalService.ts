@@ -238,3 +238,64 @@ export function registerTerminalHandlers(getWindow: () => BrowserWindow | null):
 export function cleanupTerminals(): void {
   destroyAllTerminals()
 }
+
+/**
+ * Create a terminal for debug session (runInTerminal reverse request).
+ * Spawns the process directly using the provided args rather than a shell.
+ */
+export function createDebugTerminal(
+  id: string,
+  options: { cwd?: string; args: string[]; env?: Record<string, string | null>; title?: string },
+  getWindow: () => BrowserWindow | null
+): number {
+  // Destroy existing terminal with same id if any
+  if (terminals.has(id)) {
+    destroyTerminal(id)
+  }
+
+  const shell = options.args[0]
+  const shellArgs = options.args.slice(1)
+  const cwd = options.cwd || process.cwd()
+
+  // Merge default env with provided env, filtering out null values (DAP uses null to unset)
+  const env = getDefaultEnv()
+  if (options.env) {
+    for (const [key, value] of Object.entries(options.env)) {
+      if (value === null) {
+        delete env[key]
+      } else {
+        env[key] = value
+      }
+    }
+  }
+
+  const ptyProcess = pty.spawn(shell, shellArgs, {
+    name: 'xterm-256color',
+    cols: 80,
+    rows: 24,
+    cwd,
+    env
+  })
+
+  terminals.set(id, { pty: ptyProcess, cols: 80, rows: 24 })
+
+  // Wire up data events to renderer
+  ptyProcess.onData((data: string) => {
+    const mainWindow = getWindow()
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('terminal:data', { id, data })
+    }
+  })
+
+  // Wire up exit events
+  ptyProcess.onExit(({ exitCode, signal }) => {
+    const mainWindow = getWindow()
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('terminal:exit', { id, exitCode, signal })
+    }
+    terminals.delete(id)
+  })
+
+  console.log(`Debug terminal ${id} created: ${shell} ${shellArgs.join(' ')}`)
+  return ptyProcess.pid
+}

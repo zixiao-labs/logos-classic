@@ -63,6 +63,7 @@ const ALLOWED_DOT_FILES = [
   '.nvmrc',
   '.dockerignore',
   '.gitattributes',
+  '.logos',
 ]
 
 /**

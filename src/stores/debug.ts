@@ -3,6 +3,8 @@
  */
 
 import { defineStore } from 'pinia'
+import { useTerminalStore } from '@/stores/terminal'
+import { useBottomPanelStore } from '@/stores/bottomPanel'
 import type {
   SessionState,
   BreakpointType,
@@ -396,17 +398,67 @@ export const useDebugStore = defineStore('debug', {
       return false
     },
 
-    /** 运行配置（不调试） */
+    /** 运行配置（不调试） — runs the program in a terminal without DAP */
     async runConfiguration(index?: number) {
       const configIndex = index ?? this.selectedConfigIndex
       if (configIndex < 0 || configIndex >= this.launchConfigurations.length) return null
 
-      const config = { ...this.launchConfigurations[configIndex] }
-      // 设置为不调试模式（对于Node.js，这意味着不使用inspect）
-      config.noDebug = true
+      const config = this.launchConfigurations[configIndex]
+      if (!config || !this.workspaceFolder) return null
 
+      // Build the command to run
+      const command = this.buildRunCommand(config)
+      if (!command) return null
+
+      const terminalStore = useTerminalStore()
+      const bottomPanelStore = useBottomPanelStore()
+
+      // Create a terminal tab with the run command queued
+      terminalStore.createTab(`Run: ${config.name}`, this.workspaceFolder, {
+        initialCommand: command
+      })
+
+      // Show terminal panel
+      bottomPanelStore.setActiveTab('terminal')
+
+      return null
+    },
+
+    /** Build a shell command string from a debug config for "Run without debugging" */
+    buildRunCommand(config: DebugConfig): string | null {
       if (!this.workspaceFolder) return null
-      return await this.startDebugging(config, this.workspaceFolder)
+
+      const resolve = (value: string | undefined): string => {
+        if (!value) return ''
+        return value.replace(/\$\{workspaceFolder\}/g, this.workspaceFolder!)
+      }
+
+      const program = resolve(config.program as string | undefined)
+      const args = ((config.args as string[]) || []).map(a => resolve(a))
+      const argsStr = args.length > 0 ? ' ' + args.join(' ') : ''
+
+      switch (config.type) {
+        case 'node': {
+          const runtime = (config.runtimeExecutable as string) || 'node'
+          const runtimeArgs = ((config.runtimeArgs as string[]) || []).join(' ')
+          if (config.runtimeExecutable) {
+            // e.g., "npm run start" or "npx ts-node ..."
+            return `${runtime} ${runtimeArgs}`.trim()
+          }
+          return `${runtime} ${program}${argsStr}`
+        }
+        case 'python': {
+          const python = (config.python as string) || 'python3'
+          return `${python} ${program}${argsStr}`
+        }
+        case 'go':
+          return `go run ${program}${argsStr}`
+        case 'cppdbg':
+        case 'lldb':
+          return program ? `${program}${argsStr}` : null
+        default:
+          return program ? `${program}${argsStr}` : null
+      }
     },
 
     /** 调试配置 */
@@ -837,6 +889,21 @@ export const useDebugStore = defineStore('debug', {
       // 控制台事件
       api.onConsoleMessage((data) => {
         this.addConsoleMessage(data.message)
+      })
+
+      // Debug terminal events (runInTerminal reverse request)
+      api.onRunInTerminal((data) => {
+        const terminalStore = useTerminalStore()
+        const bottomPanelStore = useBottomPanelStore()
+
+        // Create a tab backed by the already-spawned PTY
+        terminalStore.createTab(data.title, undefined, {
+          id: data.terminalId,
+          externalPty: true
+        })
+
+        // Show terminal panel
+        bottomPanelStore.setActiveTab('terminal')
       })
     },
 

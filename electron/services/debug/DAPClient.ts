@@ -126,8 +126,11 @@ export class DAPClient extends EventEmitter {
   private handleReverseRequest(request: DebugProtocol.Request): void {
     // Handle runInTerminal request
     if (request.command === 'runInTerminal') {
-      this.emit('runInTerminal', request.arguments, (response: DebugProtocol.RunInTerminalResponse) => {
-        this.sendReverseResponse(request, response)
+      const args = request.arguments as DebugProtocol.RunInTerminalRequestArguments
+      this.emit('runInTerminal', args, (result: { processId?: number; shellProcessId?: number }) => {
+        this.sendReverseResponse(request, {
+          body: result
+        })
       })
     }
   }
@@ -135,14 +138,15 @@ export class DAPClient extends EventEmitter {
   /**
    * Send a response to a reverse request
    */
-  private sendReverseResponse(request: DebugProtocol.Request, response: Partial<DebugProtocol.Response>): void {
+  private sendReverseResponse(request: DebugProtocol.Request, response: { success?: boolean; message?: string; body?: unknown }): void {
     const fullResponse: DebugProtocol.Response = {
       seq: this.seq++,
       type: 'response',
       request_seq: request.seq,
       command: request.command,
-      success: true,
-      ...response
+      success: response.success !== undefined ? response.success : true,
+      body: response.body,
+      message: response.message
     }
     this.send(fullResponse)
   }

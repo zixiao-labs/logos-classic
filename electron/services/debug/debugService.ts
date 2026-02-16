@@ -911,6 +911,36 @@ export class DebugService extends EventEmitter {
     client.on('exit', () => {
       this.stopSession(sessionId)
     })
+
+    // Handle runInTerminal reverse request (e.g., when console is 'integratedTerminal')
+    client.on('runInTerminal', async (
+      args: { kind?: string; title?: string; cwd: string; args: string[]; env?: Record<string, string | null> },
+      sendResponse: (response: { processId?: number; shellProcessId?: number }) => void
+    ) => {
+      try {
+        const { createDebugTerminal } = await import('../terminalService')
+        const terminalId = `debug-${sessionId}-${Date.now()}`
+
+        const pid = createDebugTerminal(terminalId, {
+          cwd: args.cwd,
+          args: args.args,
+          env: args.env,
+          title: args.title || entry.session.name
+        }, this.getMainWindow)
+
+        sendResponse({ processId: pid })
+
+        // Notify renderer to show the terminal
+        this.sendToRenderer('debug:runInTerminal', {
+          sessionId,
+          terminalId,
+          title: args.title || entry.session.name
+        })
+      } catch (err) {
+        console.error('Failed to handle runInTerminal:', err)
+        sendResponse({})
+      }
+    })
   }
 
   private async syncBreakpointsToAdapter(sessionId: string): Promise<void> {

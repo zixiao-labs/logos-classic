@@ -14,6 +14,10 @@ export interface TerminalTab {
   connected: boolean
   /** 创建时间 */
   createdAt: number
+  /** PTY was created externally (e.g., by debug service runInTerminal) */
+  externalPty?: boolean
+  /** Command to run immediately after PTY connection */
+  initialCommand?: string
 }
 
 /** 终端创建选项 */
