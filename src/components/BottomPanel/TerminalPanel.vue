@@ -28,6 +28,9 @@ const terminalContainer = ref<HTMLElement | null>(null)
 // 存储每个标签的 Terminal 实例和 FitAddon
 const terminalInstances = new Map<string, { terminal: Terminal; fitAddon: FitAddon }>()
 
+// Track tabs being initialized by createTerminalTab to prevent watcher race
+const pendingInits = new Set<string>()
+
 // 清理函数
 const cleanupFunctions: (() => void)[] = []
 
@@ -74,6 +77,9 @@ async function createTerminalTab() {
   const cwd = fileExplorerStore.rootPath || undefined
   const tab = terminalStore.createTab(undefined, cwd)
 
+  // Mark as pending to prevent the tabs watcher from double-initializing
+  pendingInits.add(tab.id)
+
   // 等待 DOM 更新
   await nextTick()
 
@@ -82,6 +88,8 @@ async function createTerminalTab() {
 
   // 连接到后端 PTY
   await connectToPty(tab.id)
+
+  pendingInits.delete(tab.id)
 }
 
 /**
@@ -136,17 +144,20 @@ async function connectToPty(id: string) {
   // 首先 fit 以获取正确的尺寸
   fitAddon.fit()
 
-  // 创建 PTY
-  const result = await window.electronAPI.terminal.create(id, {
-    cols: terminal.cols,
-    rows: terminal.rows,
-    cwd: tab.cwd
-  })
+  // Only create PTY if it wasn't created externally (e.g., by debug service)
+  if (!tab.externalPty) {
+    // 创建 PTY
+    const result = await window.electronAPI.terminal.create(id, {
+      cols: terminal.cols,
+      rows: terminal.rows,
+      cwd: tab.cwd
+    })
 
-  if (!result.success) {
-    console.error('Failed to create PTY:', result.error)
-    terminal.writeln(`\x1b[1;31m错误: 无法创建终端 - ${result.error}\x1b[0m`)
-    return
+    if (!result.success) {
+      console.error('Failed to create PTY:', result.error)
+      terminal.writeln(`\x1b[1;31m错误: 无法创建终端 - ${result.error}\x1b[0m`)
+      return
+    }
   }
 
   // 标记为已连接
@@ -161,6 +172,12 @@ async function connectToPty(id: string) {
   terminal.onResize(({ cols, rows }) => {
     window.electronAPI.terminal.resize(id, cols, rows)
   })
+
+  // Execute initial command if set (used by "Run" button)
+  if (tab.initialCommand) {
+    window.electronAPI.terminal.write(id, tab.initialCommand + '\n')
+    tab.initialCommand = undefined
+  }
 }
 
 /**
@@ -227,6 +244,19 @@ watch(() => themeStore.isDark, () => {
   terminalInstances.forEach((instance) => {
     instance.terminal.options.theme = currentTheme.value
   })
+})
+
+// Watch for externally-created terminal tabs (e.g., from debug store's runInTerminal or runConfiguration)
+watch(() => terminalStore.tabs.length, async (newLen, oldLen) => {
+  if (newLen > oldLen) {
+    for (const tab of terminalStore.tabs) {
+      if (!terminalInstances.has(tab.id) && !pendingInits.has(tab.id)) {
+        await nextTick()
+        await initTerminalInstance(tab.id)
+        await connectToPty(tab.id)
+      }
+    }
+  }
 })
 
 // 监听窗口大小变化

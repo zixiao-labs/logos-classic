@@ -176,7 +176,8 @@ const mockElectronAPI = {
     onWatchAdded: vi.fn().mockReturnValue(() => {}),
     onWatchRemoved: vi.fn().mockReturnValue(() => {}),
     onWatchUpdated: vi.fn().mockReturnValue(() => {}),
-    onActiveSessionChanged: vi.fn().mockReturnValue(() => {})
+    onActiveSessionChanged: vi.fn().mockReturnValue(() => {}),
+    onRunInTerminal: vi.fn().mockReturnValue(() => {})
   }
 }
 

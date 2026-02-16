@@ -3,6 +3,9 @@
     <!-- 头部 -->
     <div class="panel-header">
       <span class="title">运行和调试</span>
+      <mdui-button-icon @click="openHelpDialog" title="帮助" class="help-icon-btn">
+        <mdui-icon-help-outline></mdui-icon-help-outline>
+      </mdui-button-icon>
     </div>
 
     <!-- 运行控制区 -->
@@ -204,10 +207,44 @@
           <BreakpointsPanel />
         </div>
       </div>
+
+      <!-- 帮助面板 -->
+      <div class="collapsible-panel" :class="{ expanded: expandedPanels.help }">
+        <div class="panel-title" @click="togglePanel('help')">
+          <mdui-icon-keyboard-arrow-down v-if="expandedPanels.help"></mdui-icon-keyboard-arrow-down>
+          <mdui-icon-keyboard-arrow-right v-else></mdui-icon-keyboard-arrow-right>
+          <span>帮助</span>
+        </div>
+        <div class="panel-content help-panel-content" v-if="expandedPanels.help">
+          <div class="help-section">
+            <div class="help-title">快速入门</div>
+            <ol class="help-steps">
+              <li><strong>创建配置</strong> — 点击上方「生成配置」或在配置对话框中添加</li>
+              <li><strong>设置断点</strong> — 点击编辑器行号左侧区域</li>
+              <li><strong>点击调试</strong> — 选择配置后点击「开始调试」</li>
+            </ol>
+          </div>
+          <div class="help-section">
+            <div class="help-title">运行 vs 调试</div>
+            <p class="help-text"><strong>运行</strong>: 在终端中执行程序，无调试器</p>
+            <p class="help-text"><strong>调试</strong>: 附加 DAP 调试器，支持断点、变量查看、单步执行</p>
+          </div>
+          <div class="help-section">
+            <div class="help-title">配置文件位置</div>
+            <p class="help-text"><code class="config-path">.logos/launch.json</code></p>
+          </div>
+          <mdui-button variant="tonal" class="full-help-btn" @click="openHelpDialog">
+            <mdui-icon-help-outline slot="icon"></mdui-icon-help-outline>
+            查看完整文档
+          </mdui-button>
+        </div>
+      </div>
     </div>
 
     <!-- 配置对话框 -->
     <LaunchConfigDialog ref="configDialogRef" />
+    <!-- 帮助对话框 -->
+    <DebugHelpDialog ref="helpDialogRef" />
   </div>
 </template>
 
@@ -220,6 +257,7 @@ import WatchPanel from './WatchPanel.vue'
 import CallStackPanel from './CallStackPanel.vue'
 import BreakpointsPanel from './BreakpointsPanel.vue'
 import LaunchConfigDialog from './LaunchConfigDialog.vue'
+import DebugHelpDialog from './DebugHelpDialog.vue'
 
 // 图标导入
 import '@mdui/icons/play-arrow.js'
@@ -236,10 +274,12 @@ import '@mdui/icons/keyboard-arrow-down.js'
 import '@mdui/icons/keyboard-arrow-right.js'
 import '@mdui/icons/close.js'
 import '@mdui/icons/link-off.js'
+import '@mdui/icons/help-outline.js'
 
 const debugStore = useDebugStore()
 const fileExplorerStore = useFileExplorerStore()
 const configDialogRef = ref<InstanceType<typeof LaunchConfigDialog> | null>(null)
+const helpDialogRef = ref<InstanceType<typeof DebugHelpDialog> | null>(null)
 
 const isAutoGenerating = ref(false)
 const autoDetectDismissed = ref(false)
@@ -248,7 +288,8 @@ const expandedPanels = ref({
   variables: true,
   watch: false,
   callStack: true,
-  breakpoints: true
+  breakpoints: true,
+  help: false
 })
 
 const canRun = computed(() => {
@@ -301,6 +342,10 @@ function handleConfigChange(event: Event) {
 
 function openConfigDialog() {
   configDialogRef.value?.open()
+}
+
+function openHelpDialog() {
+  helpDialogRef.value?.open()
 }
 
 async function handleRun() {
@@ -532,5 +577,57 @@ async function handleSaveToLogos() {
 
 .panel-placeholder p {
   margin: 0;
+}
+
+.help-icon-btn {
+  --mdui-comp-icon-button-size: 28px;
+}
+
+.help-panel-content {
+  padding: 8px 12px 12px;
+  max-height: 260px;
+}
+
+.help-section {
+  margin-bottom: 12px;
+}
+
+.help-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mdui-color-on-surface);
+  margin-bottom: 4px;
+}
+
+.help-steps {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 12px;
+  color: var(--mdui-color-on-surface-variant);
+  line-height: 1.6;
+}
+
+.help-steps li {
+  margin-bottom: 2px;
+}
+
+.help-text {
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--mdui-color-on-surface-variant);
+  line-height: 1.5;
+}
+
+.config-path {
+  padding: 1px 6px;
+  background: var(--mdui-color-surface-container-highest);
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.full-help-btn {
+  width: 100%;
+  margin-top: 8px;
 }
 </style>

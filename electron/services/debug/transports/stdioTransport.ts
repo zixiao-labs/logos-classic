@@ -29,7 +29,13 @@ export class StdioTransport extends BaseTransport {
       })
 
       this.process.stderr?.on('data', (data: Buffer) => {
-        console.error('[DAP Adapter Error]:', data.toString())
+        const text = data.toString().trim()
+        // Node.js inspector writes informational messages to stderr; these are not errors
+        if (/^Debugger (listening|attached)|^For help, see:|^Waiting for the debugger to disconnect/.test(text)) {
+          console.log('[DAP Adapter]:', text)
+        } else if (text) {
+          console.error('[DAP Adapter Error]:', text)
+        }
       })
 
       this.process.on('error', (err) => {

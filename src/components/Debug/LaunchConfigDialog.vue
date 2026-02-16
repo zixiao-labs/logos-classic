@@ -4,7 +4,12 @@
     @closed="handleClose"
     class="launch-config-dialog"
   >
-    <span slot="headline">运行和调试配置</span>
+    <div slot="headline" class="headline-row">
+      <span>运行和调试配置</span>
+      <mdui-button-icon @click="openHelp" title="帮助" class="headline-help-btn">
+        <mdui-icon-help-outline></mdui-icon-help-outline>
+      </mdui-button-icon>
+    </div>
 
     <div class="dialog-content">
       <!-- 左侧配置列表 -->
@@ -98,6 +103,7 @@
               @input="handleFieldChange('program', $event)"
               variant="outlined"
               placeholder="${workspaceFolder}/index.js"
+              helper="要调试的程序入口，支持 ${workspaceFolder} 等变量"
             ></mdui-text-field>
           </div>
 
@@ -108,6 +114,7 @@
               @input="handleArgsChange"
               variant="outlined"
               placeholder="arg1 arg2 arg3"
+              helper="传递给程序的命令行参数，用空格分隔"
             ></mdui-text-field>
           </div>
 
@@ -118,6 +125,7 @@
               @input="handleFieldChange('cwd', $event)"
               variant="outlined"
               placeholder="${workspaceFolder}"
+              helper="程序运行时的工作目录"
             ></mdui-text-field>
           </div>
 
@@ -128,6 +136,7 @@
                 @change="handleCheckboxChange('stopOnEntry', $event)"
               ></mdui-checkbox>
               入口处停止
+              <span class="field-hint">启动后暂停在第一行</span>
             </label>
             <label class="checkbox-label">
               <mdui-checkbox
@@ -135,6 +144,7 @@
                 @change="handleCheckboxChange('sourceMaps', $event)"
               ></mdui-checkbox>
               启用 Source Maps
+              <span class="field-hint">将编译代码映射回源码</span>
             </label>
           </div>
 
@@ -151,6 +161,7 @@
                 <mdui-menu-item value="integratedTerminal">集成终端</mdui-menu-item>
                 <mdui-menu-item value="externalTerminal">外部终端</mdui-menu-item>
               </mdui-select>
+              <span class="field-hint">程序输出显示位置</span>
             </div>
           </template>
 
@@ -163,6 +174,7 @@
                 @input="handleFieldChange('python', $event)"
                 variant="outlined"
                 placeholder="python3"
+                helper="Python 解释器路径，留空则使用系统默认"
               ></mdui-text-field>
             </div>
             <label class="checkbox-label">
@@ -171,6 +183,7 @@
                 @change="handleCheckboxChange('justMyCode', $event)"
               ></mdui-checkbox>
               仅我的代码
+              <span class="field-hint">跳过库代码，仅调试用户代码</span>
             </label>
           </template>
 
@@ -183,6 +196,7 @@
                 @input="handleFieldChange('url', $event)"
                 variant="outlined"
                 placeholder="http://localhost:3000"
+                helper="要调试的网页地址"
               ></mdui-text-field>
             </div>
             <div class="detail-section">
@@ -192,6 +206,7 @@
                 @input="handleFieldChange('webRoot', $event)"
                 variant="outlined"
                 placeholder="${workspaceFolder}"
+                helper="前端源文件根目录，用于源码映射"
               ></mdui-text-field>
             </div>
           </template>
@@ -212,6 +227,7 @@
                   <mdui-menu-item value="test">Test</mdui-menu-item>
                   <mdui-menu-item value="exec">Exec</mdui-menu-item>
                 </mdui-select>
+                <span class="field-hint">auto: 自动 / debug: 调试 / test: 测试</span>
               </div>
               <div class="detail-section half">
                 <label class="field-label">构建标志</label>
@@ -220,6 +236,7 @@
                   @input="handleFieldChange('buildFlags', $event)"
                   variant="outlined"
                   placeholder="-v -race"
+                  helper="传递给 go build 的参数"
                 ></mdui-text-field>
               </div>
             </div>
@@ -239,6 +256,7 @@
                   <mdui-menu-item value="gdb">GDB</mdui-menu-item>
                   <mdui-menu-item value="lldb">LLDB</mdui-menu-item>
                 </mdui-select>
+                <span class="field-hint">选择调试后端</span>
               </div>
               <div class="detail-section half">
                 <label class="field-label">调试器路径</label>
@@ -247,6 +265,7 @@
                   @input="handleFieldChange('miDebuggerPath', $event)"
                   variant="outlined"
                   placeholder="/usr/bin/gdb"
+                  helper="调试器可执行文件路径 (留空则使用系统默认)"
                 ></mdui-text-field>
               </div>
             </div>
@@ -381,6 +400,8 @@
     <mdui-button slot="action" variant="filled" @click="handleSave" :disabled="!hasChanges">
       保存
     </mdui-button>
+
+    <DebugHelpDialog ref="helpDialogRef" />
   </mdui-dialog>
 </template>
 
@@ -388,6 +409,7 @@
 import { ref, computed, watch } from 'vue'
 import { useDebugStore, type LaunchConfig } from '@/stores/debug'
 import EnvVarsEditor from './EnvVarsEditor.vue'
+import DebugHelpDialog from './DebugHelpDialog.vue'
 
 // Extended config type for editing, with explicitly typed language-specific fields
 interface EditableConfig extends LaunchConfig {
@@ -411,8 +433,11 @@ import '@mdui/icons/code.js'
 import '@mdui/icons/language.js'
 import '@mdui/icons/memory.js'
 import '@mdui/icons/auto-fix-high.js'
+import '@mdui/icons/help-outline.js'
 
 const debugStore = useDebugStore()
+
+const helpDialogRef = ref<InstanceType<typeof DebugHelpDialog> | null>(null)
 
 const isOpen = ref(false)
 const selectedIndex = ref(-1)
@@ -470,6 +495,10 @@ function handleClose() {
   isOpen.value = false
   selectedIndex.value = -1
   isAddingNew.value = false
+}
+
+function openHelp() {
+  helpDialogRef.value?.open()
 }
 
 function selectConfig(index: number) {
@@ -610,6 +639,23 @@ defineExpose({
 .launch-config-dialog {
   --mdui-dialog-max-width: 800px;
   --mdui-dialog-min-width: 700px;
+}
+
+.headline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.headline-help-btn {
+  --mdui-comp-icon-button-size: 32px;
+}
+
+.field-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--mdui-color-on-surface-variant);
 }
 
 .dialog-content {

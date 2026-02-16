@@ -292,7 +292,14 @@ export class ConfigurationManager {
    * Prepare launch arguments with variable substitution
    */
   prepareLaunchArgs(config: LaunchConfig, workspaceFolder: string): object {
-    return this.replaceVariablesInConfig({ ...config } as unknown as Record<string, unknown>, workspaceFolder)
+    const resolved = { ...config } as unknown as Record<string, unknown>
+
+    // Default console to integratedTerminal for types that support it
+    if (!resolved.console && (config.type === 'node' || config.type === 'python')) {
+      resolved.console = 'integratedTerminal'
+    }
+
+    return this.replaceVariablesInConfig(resolved, workspaceFolder)
   }
 
   /**
