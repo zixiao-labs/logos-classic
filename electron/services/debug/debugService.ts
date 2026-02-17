@@ -340,6 +340,70 @@ export class DebugService extends EventEmitter {
     await entry.client.restartFrame(frameId)
   }
 
+  /**
+   * Run to cursor — set a temporary breakpoint, continue, then remove the breakpoint
+   */
+  async runToCursor(filePath: string, line: number, sessionId?: string): Promise<void> {
+    const entry = this.getSessionEntry(sessionId)
+    if (!entry) return
+
+    const { session, client } = entry
+    const threadId = session.currentThreadId ?? 1
+
+    // Add a temporary breakpoint
+    const tempBp = await this.setBreakpoint(filePath, line)
+
+    // Listen for the next stop event to remove the temp breakpoint
+    const cleanup = () => {
+      this.removeBreakpoint(tempBp.id)
+    }
+
+    // Use a one-time listener on the client
+    const onStopped = () => {
+      cleanup()
+      client.removeListener('stopped', onStopped)
+      client.removeListener('terminated', onTerminated)
+    }
+    const onTerminated = () => {
+      cleanup()
+      client.removeListener('stopped', onStopped)
+      client.removeListener('terminated', onTerminated)
+    }
+
+    client.on('stopped', onStopped)
+    client.on('terminated', onTerminated)
+
+    await client.continue(threadId)
+  }
+
+  /**
+   * Step into a specific target (when a line has multiple function calls)
+   */
+  async stepIntoTarget(targetId: number, sessionId?: string): Promise<void> {
+    const entry = this.getSessionEntry(sessionId)
+    if (!entry) return
+
+    const { session, client } = entry
+    const threadId = session.currentThreadId ?? 1
+    await client.stepIn(threadId, targetId)
+  }
+
+  /**
+   * Get step-in targets for the current frame
+   */
+  async getStepInTargets(frameId: number, sessionId?: string): Promise<Array<{ id: number; label: string; line?: number; column?: number }>> {
+    const entry = this.getSessionEntry(sessionId)
+    if (!entry) return []
+
+    const targets = await entry.client.stepInTargets(frameId)
+    return targets.map(t => ({
+      id: t.id,
+      label: t.label,
+      line: t.line,
+      column: t.column
+    }))
+  }
+
   // ============ Breakpoint Management ============
 
   /**

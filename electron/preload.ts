@@ -2121,6 +2121,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     restartFrame: (frameId: number, sessionId?: string): Promise<{ success: boolean; error?: string }> =>
       ipcRenderer.invoke('debug:restartFrame', frameId, sessionId),
 
+    runToCursor: (filePath: string, line: number, sessionId?: string): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('debug:runToCursor', filePath, line, sessionId),
+
+    stepIntoTarget: (targetId: number, sessionId?: string): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('debug:stepIntoTarget', targetId, sessionId),
+
+    getStepInTargets: (frameId: number, sessionId?: string): Promise<{ success: boolean; data?: Array<{ id: number; label: string; line?: number; column?: number }>; error?: string }> =>
+      ipcRenderer.invoke('debug:getStepInTargets', frameId, sessionId),
+
     // 断点管理
     setBreakpoint: (
       filePath: string,
@@ -3512,6 +3521,9 @@ declare global {
         stepInto: (sessionId?: string) => Promise<{ success: boolean; error?: string }>
         stepOut: (sessionId?: string) => Promise<{ success: boolean; error?: string }>
         restartFrame: (frameId: number, sessionId?: string) => Promise<{ success: boolean; error?: string }>
+        runToCursor: (filePath: string, line: number, sessionId?: string) => Promise<{ success: boolean; error?: string }>
+        stepIntoTarget: (targetId: number, sessionId?: string) => Promise<{ success: boolean; error?: string }>
+        getStepInTargets: (frameId: number, sessionId?: string) => Promise<{ success: boolean; data?: Array<{ id: number; label: string; line?: number; column?: number }>; error?: string }>
 
         // 断点管理
         setBreakpoint: (

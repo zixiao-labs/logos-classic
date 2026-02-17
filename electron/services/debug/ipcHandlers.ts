@@ -115,6 +115,33 @@ export function registerDebugHandlers(getMainWindow: () => BrowserWindow | null)
     }
   })
 
+  ipcMain.handle('debug:runToCursor', async (_, filePath: string, line: number, sessionId?: string) => {
+    try {
+      await debugService.runToCursor(filePath, line, sessionId)
+      return { success: true }
+    } catch (error) {
+      return { success: false, error: (error as Error).message }
+    }
+  })
+
+  ipcMain.handle('debug:stepIntoTarget', async (_, targetId: number, sessionId?: string) => {
+    try {
+      await debugService.stepIntoTarget(targetId, sessionId)
+      return { success: true }
+    } catch (error) {
+      return { success: false, error: (error as Error).message }
+    }
+  })
+
+  ipcMain.handle('debug:getStepInTargets', async (_, frameId: number, sessionId?: string) => {
+    try {
+      const targets = await debugService.getStepInTargets(frameId, sessionId)
+      return { success: true, data: targets }
+    } catch (error) {
+      return { success: false, error: (error as Error).message }
+    }
+  })
+
   // ============ Breakpoint Management ============
 
   ipcMain.handle('debug:setBreakpoint', async (_, filePath: string, line: number, options?: {
