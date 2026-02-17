@@ -21,12 +21,20 @@
 │  │  └────┬─────┘  └────┬─────┘  └────┬─────┘  └──────┬───────┘ │   │
 │  └───────┼─────────────┼─────────────┼───────────────┼─────────┘   │
 │          └─────────────┴─────────────┴───────────────┘             │
-│                                   │                                 │
+│                                   │ IPC (preload bridge)           │
 │  ┌────────────────────────────────▼────────────────────────────┐   │
 │  │                    DAP Client (TypeScript)                   │   │
 │  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐  │   │
 │  │  │  Session    │  │  Message    │  │  Breakpoint         │  │   │
 │  │  │  Manager    │  │  Handler    │  │  Manager            │  │   │
+│  │  └─────────────┘  └─────────────┘  └─────────────────────┘  │   │
+│  └────────────────────────────────┬────────────────────────────┘   │
+│                                   │                                 │
+│  ┌────────────────────────────────▼────────────────────────────┐   │
+│  │                    Transport Layer                           │   │
+│  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐  │   │
+│  │  │   Stdio     │  │   Socket    │  │       SSH           │  │   │
+│  │  │  Transport  │  │  Transport  │  │    Transport        │  │   │
 │  │  └─────────────┘  └─────────────┘  └─────────────────────┘  │   │
 │  └────────────────────────────────┬────────────────────────────┘   │
 │                                   │ DAP Protocol (JSON-RPC)        │
@@ -50,12 +58,12 @@
 
 | 调试器 | 语言支持 | DAP Adapter | 状态 |
 |--------|---------|-------------|------|
-| GDB | C/C++, Rust, Go | cppdbg | 计划中 |
-| LLDB | C/C++, Swift, Rust | lldb-vscode | 计划中 |
-| Node.js | JavaScript, TypeScript | node-debug | 优先 |
-| Chrome DevTools | JavaScript, TypeScript | chrome-debug | 优先 |
-| Python (debugpy) | Python | debugpy | 计划中 |
-| Delve | Go | dlv-dap | 计划中 |
+| GDB | C/C++, Rust, Go | cppdbg | 适配器已注册 |
+| LLDB | C/C++, Swift, Rust | lldb-vscode | 适配器已注册 |
+| Node.js | JavaScript, TypeScript | node-debug | ✅ 已实现 |
+| Chrome DevTools | JavaScript, TypeScript | chrome-debug | 适配器已注册 |
+| Python (debugpy) | Python | debugpy | 适配器已注册 |
+| Delve | Go | dlv-dap | 适配器已注册 |
 | JDB | Java | java-debug | 未来 |
 
 ## Phase 1: DAP 协议实现
@@ -833,6 +841,7 @@ const configVariables = {
 | ⏭ | Step Over | F10 | 单步跳过 |
 | ⏬ | Step Into | F11 | 单步进入 |
 | ⏫ | Step Out | Shift+F11 | 单步跳出 |
+| ▶🎯 | Run to Cursor | Ctrl+F10 | 运行到光标 (右键菜单) |
 
 ## Phase 8: 高级功能
 
@@ -999,39 +1008,53 @@ export class MemoryViewer {
 
 ## 实现步骤
 
-### 里程碑 1: DAP 核心
-- [ ] 实现 DAP Client 基础协议
-- [ ] 实现调试会话管理
-- [ ] 实现基础的 Node.js 调试支持
+### 里程碑 1: DAP 核心 ✅
+- [x] 实现 DAP Client 基础协议 (`electron/services/debug/DAPClient.ts`)
+- [x] 实现调试会话管理 (`electron/services/debug/debugService.ts`)
+- [x] 实现基础的 Node.js 调试支持
+- [x] 传输层: Stdio / Socket / SSH (`electron/services/debug/transports/`)
 
-### 里程碑 2: UI 集成
-- [ ] 调试面板组件
-- [ ] 断点管理 UI
-- [ ] 变量查看器
-- [ ] 调用堆栈视图
-- [ ] 调试控制台
+### 里程碑 2: UI 集成 ✅
+- [x] 调试面板组件 (`src/components/Debug/DebugSidebarPanel.vue`)
+- [x] 断点管理 UI (`src/components/Debug/BreakpointsPanel.vue`)
+- [x] 变量查看器 (`src/components/Debug/VariablesPanel.vue`, `VariableItem.vue`)
+- [x] 调用堆栈视图 (`src/components/Debug/CallStackPanel.vue`)
+- [x] 调试控制台 (`src/components/Debug/DebugConsole.vue`)
+- [x] 浮动工具栏 (`src/components/Debug/FloatingDebugToolbar.vue`)
+- [x] 启动配置对话框 (`src/components/Debug/LaunchConfigDialog.vue`)
+- [x] 调试帮助对话框 (`src/components/Debug/DebugHelpDialog.vue`)
+- [x] 断点内联编辑器 (`src/services/debug/BreakpointInlineWidget.ts`)
+- [x] 内联调试值 (`src/services/debug/inlineValuesProvider.ts`)
+- [x] 悬停求值 (`src/services/debug/debugHoverProvider.ts`)
+- [x] 运行到光标 (Run to Cursor) — 编辑器右键菜单 + Ctrl/Cmd+F10
+- [x] Step-in 目标选择 — 编辑器右键菜单
 
-### 里程碑 3: 多语言支持
-- [ ] Chrome DevTools 集成
-- [ ] Python (debugpy) 适配
-- [ ] GDB/LLDB 适配
+### 里程碑 3: 多语言支持 (部分完成)
+- [x] 适配器注册和检测框架 (`electron/services/debug/adapters/`)
+- [x] Node.js 内置调试器 — 完整支持
+- [ ] Chrome DevTools 集成 — 适配器已注册，launch 配置自动生成待完善
+- [ ] Python (debugpy) 适配 — 适配器已注册，launch 配置自动生成待完善
+- [ ] GDB/LLDB 适配 — 适配器已注册，launch 配置自动生成待完善
+- [ ] Go (Delve) 适配 — 适配器已注册，launch 配置自动生成待完善
 
-### 里程碑 4: 高级功能
-- [ ] 远程调试支持
-- [ ] 条件断点和日志断点
-- [ ] 调试会话录制
-- [ ] 内存查看器
+### 里程碑 4: 高级功能 (部分完成)
+- [x] 远程调试 SSH 传输层
+- [ ] 远程调试 Docker / Kubernetes 配置 UI
+- [x] 条件断点和日志断点
+- [x] 函数断点
+- [x] 异常断点
+- [ ] 数据断点 (watchpoint) — DAP 类型已定义，UI 未实现
+- [ ] 调试会话录制与回放
+- [ ] 内存查看器 UI — DAP readMemory/writeMemory 已实现，Hex 可视化未实现
+- [ ] 模块 / 反汇编查看器 UI
 
 ## 依赖项
 
 ```json
 {
   "dependencies": {
-    "@vscode/debugprotocol": "^1.65.0",
-    "@vscode/debugadapter": "^1.65.0"
-  },
-  "devDependencies": {
-    "@types/vscode": "^1.85.0"
+    "@vscode/debugprotocol": "^1.68.0",
+    "@vscode/debugadapter": "^1.68.0"
   }
 }
 ```
@@ -1041,12 +1064,39 @@ export class MemoryViewer {
 | 功能 | VS Code | Logos |
 |------|---------|-------|
 | DAP 协议 | ✅ | ✅ |
-| Node.js 调试 | ✅ | 优先 |
-| Chrome 调试 | ✅ | 优先 |
-| Python 调试 | ✅ | 计划 |
-| C/C++ 调试 | ✅ | 计划 |
+| Node.js 调试 | ✅ | ✅ |
+| Chrome 调试 | ✅ | ⚠️ 适配器注册，配置待完善 |
+| Python 调试 | ✅ | ⚠️ 适配器注册，配置待完善 |
+| C/C++ 调试 | ✅ | ⚠️ 适配器注册，配置待完善 |
 | 条件断点 | ✅ | ✅ |
 | 日志断点 | ✅ | ✅ |
-| 远程调试 | ✅ | 计划 |
-| 会话录制 | ❌ | 计划 |
+| 函数断点 | ✅ | ✅ |
+| 异常断点 | ✅ | ✅ |
+| 运行到光标 | ✅ | ✅ |
+| Step-in 目标 | ✅ | ✅ |
+| 远程调试 | ✅ | ⚠️ SSH 传输已实现 |
+| 内联调试值 | ✅ | ✅ |
+| 悬停求值 | ✅ | ✅ |
+| Watch 表达式 | ✅ | ✅ |
+| 调试控制台 | ✅ | ✅ |
+| 会话录制 | ❌ | ❌ 计划中 |
 | 多会话并行 | ✅ | ✅ |
+| 数据断点 | ✅ | ❌ 计划中 |
+| 内存查看器 | 扩展 | ❌ 计划中 |
+
+## 实际文件路径
+
+> 注：计划中的 `src/services/debug/` 路径在实际实现中调整为以下结构
+
+| 层级 | 路径 | 说明 |
+|------|------|------|
+| 后端服务 | `electron/services/debug/debugService.ts` | 主入口 (1100+ 行) |
+| DAP 客户端 | `electron/services/debug/DAPClient.ts` | DAP 协议 (550+ 行) |
+| 配置管理 | `electron/services/debug/configurationManager.ts` | launch.json 读写 |
+| 适配器 | `electron/services/debug/adapters/` | 注册、管理、检测 |
+| 传输层 | `electron/services/debug/transports/` | Stdio / Socket / SSH |
+| IPC 处理 | `electron/services/debug/ipcHandlers.ts` | IPC handler 注册 |
+| 状态管理 | `src/stores/debug.ts` | Pinia store (1100+ 行) |
+| 前端组件 | `src/components/Debug/` | 11 个 Vue 组件 |
+| 编辑器服务 | `src/services/debug/` | 内联值、悬停求值、断点 Widget |
+| 共享类型 | `shared/debug/types.ts` | 跨进程类型定义 |

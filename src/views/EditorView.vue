@@ -907,6 +907,58 @@ function showBreakpointInlineEditor(
   activeBreakpointWidget.show()
 }
 
+/** Step-in 目标选择器 — 使用 Monaco QuickInput */
+function showStepInTargetsPicker(
+  editorInstance: monaco.editor.IStandaloneCodeEditor,
+  targets: Array<{ id: number; label: string; line?: number; column?: number }>
+) {
+  const quickInput = editorInstance.getContribution('editor.controller.quickInput') as any
+  if (!quickInput) {
+    // Fallback: just step into the first target
+    debugStore.stepIntoTarget(targets[0].id)
+    return
+  }
+
+  // Use Monaco's built-in quick pick API via action
+  const items = targets.map(t => ({
+    label: t.label,
+    detail: t.line ? `行 ${t.line}` : undefined,
+    targetId: t.id
+  }))
+
+  // Create a simple selection overlay
+  const overlay = document.createElement('div')
+  overlay.className = 'step-in-targets-picker'
+  const list = document.createElement('div')
+  list.className = 'step-in-targets-list'
+  for (const item of items) {
+    const entry = document.createElement('div')
+    entry.className = 'step-in-targets-item'
+    entry.textContent = item.label + (item.detail ? ` (${item.detail})` : '')
+    entry.addEventListener('click', () => {
+      debugStore.stepIntoTarget(item.targetId)
+      overlay.remove()
+    })
+    list.appendChild(entry)
+  }
+  overlay.appendChild(list)
+
+  // Close on outside click or Escape
+  const closeOverlay = () => overlay.remove()
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) closeOverlay()
+  })
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      closeOverlay()
+      document.removeEventListener('keydown', onKey)
+    }
+  }
+  document.addEventListener('keydown', onKey)
+
+  document.body.appendChild(overlay)
+}
+
 function registerBreakpointContextMenuActions(editorInstance: monaco.editor.IStandaloneCodeEditor) {
   editorInstance.addAction({
     id: 'debug.addConditionalBreakpoint',
@@ -965,6 +1017,47 @@ function registerBreakpointContextMenuActions(editorInstance: monaco.editor.ISta
       } else {
         showBreakpointInlineEditor(editorInstance, position.lineNumber, 'expression')
       }
+    }
+  })
+
+  // 运行到光标
+  editorInstance.addAction({
+    id: 'debug.runToCursor',
+    label: '运行到光标',
+    contextMenuGroupId: 'debug',
+    contextMenuOrder: 4,
+    keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.F10],
+    precondition: undefined,
+    run: () => {
+      if (!debugStore.isPaused || !activeTab.value) return
+      const position = editorInstance.getPosition()
+      if (position) {
+        debugStore.runToCursor(activeTab.value.path, position.lineNumber)
+      }
+    }
+  })
+
+  // Step Into 目标选择
+  editorInstance.addAction({
+    id: 'debug.stepIntoTarget',
+    label: '单步进入目标...',
+    contextMenuGroupId: 'debug',
+    contextMenuOrder: 5,
+    precondition: undefined,
+    run: async () => {
+      if (!debugStore.isPaused) return
+      const targets = await debugStore.getStepInTargets()
+      if (targets.length === 0) {
+        // No targets available, fall back to regular step into
+        await debugStore.stepInto()
+        return
+      }
+      if (targets.length === 1) {
+        await debugStore.stepIntoTarget(targets[0].id)
+        return
+      }
+      // Show quick pick for multiple targets
+      showStepInTargetsPicker(editorInstance, targets)
     }
   })
 }
@@ -1222,6 +1315,41 @@ onUnmounted(() => {
   margin-left: 8px;
   padding: 0 4px;
   border-radius: 3px;
+}
+
+/* Step-in 目标选择器 */
+.step-in-targets-picker {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 120px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.step-in-targets-list {
+  background: var(--mdui-color-surface-container-high, #2d2d2d);
+  border: 1px solid var(--mdui-color-outline-variant, #444);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  min-width: 280px;
+  max-width: 450px;
+  overflow: hidden;
+}
+
+.step-in-targets-item {
+  padding: 8px 16px;
+  font-size: 13px;
+  color: var(--mdui-color-on-surface, #e0e0e0);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.step-in-targets-item:hover {
+  background: var(--mdui-color-primary, #bb86fc);
+  color: var(--mdui-color-on-primary, #000);
 }
 </style>
 
