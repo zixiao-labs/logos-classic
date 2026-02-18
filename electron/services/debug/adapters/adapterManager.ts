@@ -442,10 +442,6 @@ export class AdapterManager {
    */
   private getSystemPathArgs(type: AdapterType, binaryPath: string): { binary: string; args: string[] } {
     switch (type) {
-      case 'node':
-        // For Node.js, we use node with --inspect flag (actual adapter is js-debug)
-        return { binary: binaryPath, args: ['--inspect-brk=0'] }
-
       case 'python':
         // Use python -m debugpy.adapter
         return { binary: binaryPath, args: ['-m', 'debugpy.adapter'] }

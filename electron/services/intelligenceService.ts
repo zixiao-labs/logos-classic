@@ -251,6 +251,8 @@ class TypeScriptLanguageService {
             ts.sys,
             this.projectRoot
           )
+          // Ensure allowJs is enabled so .js/.jsx files are included in the program
+          parsed.options.allowJs = true
           return parsed.options
         }
       }
@@ -412,6 +414,25 @@ class TypeScriptLanguageService {
     this.fileVersions.delete(filePath)
   }
 
+  /**
+   * Ensure a file is registered in the project so the TS language service
+   * can find it. Reads content from disk if not already cached.
+   */
+  private ensureFileInProject(filePath: string): void {
+    if (this.projectFiles.has(filePath)) return
+    try {
+      const content = ts.sys.readFile(filePath)
+      if (content !== undefined) {
+        this.projectFiles.add(filePath)
+        if (!this.fileVersions.has(filePath)) {
+          this.fileVersions.set(filePath, { version: 0, content })
+        }
+      }
+    } catch {
+      // File doesn't exist on disk — nothing to add
+    }
+  }
+
   // ============ 补全 ============
 
   getCompletions(filePath: string, position: Position, triggerCharacter?: string): CompletionResult {
@@ -534,6 +555,7 @@ class TypeScriptLanguageService {
   // ============ 诊断 ============
 
   getDiagnostics(filePath: string): Diagnostic[] {
+    this.ensureFileInProject(filePath)
     try {
       const syntactic = this.languageService.getSyntacticDiagnostics(filePath)
       const semantic = this.languageService.getSemanticDiagnostics(filePath)
@@ -639,6 +661,7 @@ class TypeScriptLanguageService {
   // ============ 内联提示 ============
 
   getInlayHints(filePath: string, range: Range): InlayHint[] {
+    this.ensureFileInProject(filePath)
     try {
       const startOffset = this.positionToOffset(filePath, range.start)
       const endOffset = this.positionToOffset(filePath, range.end)

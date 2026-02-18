@@ -93,13 +93,6 @@ export const BUILTIN_ADAPTERS: AdapterDefinition[] = [
         type: 'vscode-extension',
         extensionId: 'ms-vscode.js-debug-nightly',
         relativePath: 'src/dapDebugServer.js'
-      },
-      {
-        type: 'system-path',
-        command: 'node',
-        platform: {
-          win32: { command: 'node.exe' }
-        }
       }
     ],
     defaultLaunchConfig: {

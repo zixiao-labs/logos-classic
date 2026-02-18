@@ -912,16 +912,22 @@ export const useDebugStore = defineStore('debug', {
     /** 开始调试 */
     async startDebugging(config: DebugConfig, workspaceFolder: string) {
       const api = window.electronAPI?.debug
-      if (!api) return null
+      if (!api) throw new Error('Debug API is not available')
 
       // Deep-clone to strip Vue reactive proxies — IPC structured clone can't handle them
       const plainConfig = JSON.parse(JSON.stringify(config))
       const result = await api.startSession(plainConfig, workspaceFolder)
       if (result.success && result.data) {
         this.addSession(result.data)
+
+        // Show bottom panel with debug console
+        const bottomPanelStore = useBottomPanelStore()
+        bottomPanelStore.setActiveTab('debug-console')
+
         return result.data
       }
-      return null
+
+      throw new Error(result.error || 'Failed to start debug session')
     },
 
     /** 停止调试 */
@@ -996,7 +1002,21 @@ export const useDebugStore = defineStore('debug', {
       const result = await api.toggleBreakpointAtLine(filePath, line)
       if (result.success) {
         if (result.data) {
+          // Breakpoint was added
           this.addBreakpoint(result.data)
+        } else {
+          // Breakpoint was removed — update local state immediately so
+          // Monaco decorations sync without waiting for the async IPC event
+          const fileBreakpoints = this.breakpoints.get(filePath)
+          if (fileBreakpoints) {
+            const index = fileBreakpoints.findIndex(bp => bp.line === line)
+            if (index !== -1) {
+              fileBreakpoints.splice(index, 1)
+              if (fileBreakpoints.length === 0) {
+                this.breakpoints.delete(filePath)
+              }
+            }
+          }
         }
       }
     },

@@ -8,9 +8,9 @@ import { BrowserWindow } from 'electron'
 import { ChildProcess, spawn } from 'child_process'
 import * as crypto from 'crypto'
 import { DAPClient } from './DAPClient'
-import { StdioTransport } from './transports/stdioTransport'
-import type { ITransport } from './transports/types'
+import { SocketTransport } from './transports/socketTransport'
 import { getAdapterManager } from './adapters'
+import { ensureJsDebugServer, launchJsDebugServer } from './adapters/jsDebugManager'
 import type { AdapterType, AdapterInfo, DetectedDebugger } from './adapters'
 import { ConfigurationManager } from './configurationManager'
 import type {
@@ -779,27 +779,17 @@ export class DebugService extends EventEmitter {
       await client.start()
       return { client }
     } catch (err) {
-      // Fallback for Node.js
+      // Fallback for Node.js: use standalone js-debug DAP server
       if (config.type === 'node') {
-        return await this.startNodeDebugAdapter(config, workspaceFolder)
+        const serverPath = await ensureJsDebugServer()
+        const { port, serverProcess } = await launchJsDebugServer(serverPath)
+        const transport = new SocketTransport({ host: '127.0.0.1', port })
+        const client = new DAPClient(transport)
+        await client.start()
+        return { client, process: serverProcess }
       }
       throw err
     }
-  }
-
-  private async startNodeDebugAdapter(_config: DebugConfig, _workspaceFolder: string): Promise<{ client: DAPClient; process?: ChildProcess }> {
-    // Fallback: Create a stdio transport for the Node.js debug adapter
-    const transport: ITransport = new StdioTransport({
-      adapterPath: 'node',
-      adapterArgs: ['--inspect-brk']
-    })
-
-    const client = new DAPClient(transport)
-
-    // Start the adapter
-    await client.start()
-
-    return { client }
   }
 
   // ============ Adapter Management Methods ============
