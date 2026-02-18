@@ -994,6 +994,31 @@ export const useDebugStore = defineStore('debug', {
       await api.stepOut(this.activeSessionId || undefined)
     },
 
+    /** 运行到光标 */
+    async runToCursor(filePath: string, line: number) {
+      const api = window.electronAPI?.debug
+      if (!api) return
+
+      await api.runToCursor(filePath, line, this.activeSessionId || undefined)
+    },
+
+    /** 获取 Step-in 目标列表 */
+    async getStepInTargets(): Promise<Array<{ id: number; label: string; line?: number; column?: number }>> {
+      const api = window.electronAPI?.debug
+      if (!api || !this.currentFrameId) return []
+
+      const result = await api.getStepInTargets(this.currentFrameId, this.activeSessionId || undefined)
+      return result.success && result.data ? result.data : []
+    },
+
+    /** Step into 指定目标 */
+    async stepIntoTarget(targetId: number) {
+      const api = window.electronAPI?.debug
+      if (!api) return
+
+      await api.stepIntoTarget(targetId, this.activeSessionId || undefined)
+    },
+
     /** 切换断点 */
     async toggleBreakpointAtLine(filePath: string, line: number) {
       const api = window.electronAPI?.debug
