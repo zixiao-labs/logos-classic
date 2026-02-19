@@ -447,11 +447,10 @@ export class AdapterManager {
         return { binary: binaryPath, args: ['-m', 'debugpy.adapter'] }
 
       case 'go':
-        // Use dlv dap mode
-        return { binary: binaryPath, args: ['dap', '--listen', '127.0.0.1:0'] }
-
-      case 'cppdbg':
-        return { binary: binaryPath, args: ['--interpreter=mi'] }
+        // `dlv dap` (no --listen) uses stdio for DAP communication directly.
+        // `dlv dap --listen addr` binds a TCP socket and requires a SocketTransport
+        // plus port discovery from stderr — avoid that complexity here.
+        return { binary: binaryPath, args: ['dap'] }
 
       case 'lldb':
         return { binary: binaryPath, args: [] }

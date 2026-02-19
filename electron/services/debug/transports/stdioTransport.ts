@@ -38,21 +38,42 @@ export class StdioTransport extends BaseTransport {
         }
       })
 
+      // `settled` prevents double-resolve/reject when both the exit event and
+      // the startup timeout fire in quick succession.
+      let settled = false
+
       this.process.on('error', (err) => {
         this._state = 'error'
         this.emitError(err)
-        reject(err)
+        if (!settled) {
+          settled = true
+          reject(err)
+        }
       })
 
       this.process.on('exit', (code, signal) => {
         this._state = 'disconnected'
-        this.emitClose(code ?? undefined, signal ?? undefined)
+        if (!settled) {
+          // Process exited before the startup window closed — the adapter never
+          // became ready. Reject so callers get a clear error instead of a
+          // connected transport backed by a dead process.
+          settled = true
+          reject(new Error(
+            `Debug adapter exited before becoming ready (code=${code}, signal=${signal})`
+          ))
+        } else {
+          this.emitClose(code ?? undefined, signal ?? undefined)
+        }
       })
 
-      // Give the adapter a moment to start
+      // Give the adapter a moment to start; if it hasn't crashed by then,
+      // consider it ready for the DAP initialize handshake.
       setTimeout(() => {
-        this._state = 'connected'
-        resolve()
+        if (!settled) {
+          settled = true
+          this._state = 'connected'
+          resolve()
+        }
       }, 100)
     })
   }

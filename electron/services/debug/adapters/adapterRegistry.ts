@@ -121,14 +121,10 @@ export const BUILTIN_ADAPTERS: AdapterDefinition[] = [
       {
         type: 'pip-module',
         moduleName: 'debugpy'
-      },
-      {
-        type: 'system-path',
-        command: 'python',
-        platform: {
-          win32: { command: 'python.exe' }
-        }
       }
+      // NOTE: No system-path fallback. A bare `python` binary is not a DAP
+      // adapter. debugpy must be importable (verified by the pip-module check
+      // above). If debugpy is absent, the user needs to install it explicitly.
     ],
     defaultLaunchConfig: {
       type: 'python',
@@ -157,14 +153,10 @@ export const BUILTIN_ADAPTERS: AdapterDefinition[] = [
           win32: { relativePath: 'debugAdapters/bin/OpenDebugAD7.exe' },
           darwin: { relativePath: 'debugAdapters/bin/OpenDebugAD7' }
         }
-      },
-      {
-        type: 'system-path',
-        command: 'gdb',
-        platform: {
-          win32: { command: 'gdb.exe' }
-        }
       }
+      // NOTE: There is no system-path fallback for cppdbg. Raw `gdb` speaks
+      // GDB MI protocol, not DAP. OpenDebugAD7 (bundled with ms-vscode.cpptools)
+      // is the only supported DAP↔GDB MI translation layer.
     ],
     defaultLaunchConfig: {
       type: 'cppdbg',
