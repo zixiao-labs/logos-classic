@@ -299,6 +299,11 @@ export class ConfigurationManager {
       resolved.console = 'integratedTerminal'
     }
 
+    // Default stopOnEntry to true so the program pauses at the entry point
+    if (resolved.stopOnEntry === undefined) {
+      resolved.stopOnEntry = true
+    }
+
     return this.replaceVariablesInConfig(resolved, workspaceFolder)
   }
 

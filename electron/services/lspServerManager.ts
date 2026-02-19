@@ -96,6 +96,16 @@ const LSP_SERVER_CONFIGS: LSPServerConfig[] = [
   },
 ]
 
+/**
+ * Maps language IDs that share a server to their canonical server language ID.
+ * e.g. 'javascript' files are served by the 'typescript' language server.
+ */
+const LANGUAGE_ALIAS: Record<string, string> = {
+  javascript: 'typescript',
+  javascriptreact: 'typescript',
+  typescriptreact: 'typescript',
+}
+
 export class LSPServerManager {
   private servers: Map<string, LSPServerState> = new Map()
   private mainWindow: BrowserWindow | null = null
@@ -142,10 +152,19 @@ export class LSPServerManager {
   }
 
   /**
+   * Resolve a language ID to the canonical server ID.
+   * e.g. 'javascript' → 'typescript'
+   */
+  private resolveLanguageId(languageId: string): string {
+    return LANGUAGE_ALIAS[languageId] ?? languageId
+  }
+
+  /**
    * 启动指定语言的 LSP 服务器
    */
   async startServer(languageId: string): Promise<boolean> {
-    const state = this.servers.get(languageId)
+    const resolvedId = this.resolveLanguageId(languageId)
+    const state = this.servers.get(resolvedId)
     if (!state) {
       console.error(`[LSP] Unknown language: ${languageId}`)
       return false
@@ -201,14 +220,15 @@ export class LSPServerManager {
    * 停止指定语言的 LSP 服务器
    */
   async stopServer(languageId: string): Promise<void> {
-    const state = this.servers.get(languageId)
+    const resolvedId = this.resolveLanguageId(languageId)
+    const state = this.servers.get(resolvedId)
     if (!state || !state.process) return
 
     try {
       // 发送 shutdown 请求
-      await this.sendRequest(languageId, 'shutdown', null, 5000)
+      await this.sendRequest(resolvedId, 'shutdown', null, 5000)
       // 发送 exit 通知
-      this.sendNotification(languageId, 'exit', null)
+      this.sendNotification(resolvedId, 'exit', null)
     } catch {
       // 忽略错误，强制终止
     }
@@ -222,7 +242,7 @@ export class LSPServerManager {
 
     state.process = null
     state.status = 'stopped'
-    this.notifyStatusChange(languageId, 'stopped')
+    this.notifyStatusChange(resolvedId, 'stopped')
   }
 
   /**
@@ -237,7 +257,8 @@ export class LSPServerManager {
    * 获取服务器状态
    */
   getServerStatus(languageId: string): string {
-    const state = this.servers.get(languageId)
+    const resolvedId = this.resolveLanguageId(languageId)
+    const state = this.servers.get(resolvedId)
     return state?.status || 'unknown'
   }
 
@@ -263,7 +284,8 @@ export class LSPServerManager {
     params: unknown,
     timeoutMs = 30000
   ): Promise<unknown> {
-    const state = this.servers.get(languageId)
+    const resolvedId = this.resolveLanguageId(languageId)
+    const state = this.servers.get(resolvedId)
     if (!state?.process?.stdin) {
       throw new Error(`Server not running: ${languageId}`)
     }
@@ -294,7 +316,8 @@ export class LSPServerManager {
    * 发送 LSP 通知
    */
   sendNotification(languageId: string, method: string, params: unknown): void {
-    const state = this.servers.get(languageId)
+    const resolvedId = this.resolveLanguageId(languageId)
+    const state = this.servers.get(resolvedId)
     if (!state?.process?.stdin) return
 
     const message = {

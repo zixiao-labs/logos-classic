@@ -442,20 +442,15 @@ export class AdapterManager {
    */
   private getSystemPathArgs(type: AdapterType, binaryPath: string): { binary: string; args: string[] } {
     switch (type) {
-      case 'node':
-        // For Node.js, we use node with --inspect flag (actual adapter is js-debug)
-        return { binary: binaryPath, args: ['--inspect-brk=0'] }
-
       case 'python':
         // Use python -m debugpy.adapter
         return { binary: binaryPath, args: ['-m', 'debugpy.adapter'] }
 
       case 'go':
-        // Use dlv dap mode
-        return { binary: binaryPath, args: ['dap', '--listen', '127.0.0.1:0'] }
-
-      case 'cppdbg':
-        return { binary: binaryPath, args: ['--interpreter=mi'] }
+        // `dlv dap` (no --listen) uses stdio for DAP communication directly.
+        // `dlv dap --listen addr` binds a TCP socket and requires a SocketTransport
+        // plus port discovery from stderr — avoid that complexity here.
+        return { binary: binaryPath, args: ['dap'] }
 
       case 'lldb':
         return { binary: binaryPath, args: [] }

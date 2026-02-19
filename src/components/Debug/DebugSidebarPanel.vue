@@ -252,6 +252,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useDebugStore } from '@/stores/debug'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
+import { snackbar } from 'mdui'
 import VariablesPanel from './VariablesPanel.vue'
 import WatchPanel from './WatchPanel.vue'
 import CallStackPanel from './CallStackPanel.vue'
@@ -353,7 +354,15 @@ async function handleRun() {
 }
 
 async function handleDebug() {
-  await debugStore.debugConfiguration()
+  try {
+    await debugStore.debugConfiguration()
+  } catch (error) {
+    snackbar({
+      message: `调试启动失败: ${(error as Error).message}`,
+      placement: 'bottom',
+      closeable: true
+    })
+  }
 }
 
 async function handleContinue() {

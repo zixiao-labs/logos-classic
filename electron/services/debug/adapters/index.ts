@@ -3,3 +3,4 @@
  */
 export * from './adapterRegistry'
 export * from './adapterManager'
+export * from './jsDebugManager'
