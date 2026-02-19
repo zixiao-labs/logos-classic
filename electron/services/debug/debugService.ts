@@ -37,6 +37,9 @@ import type {
 export { stripJsonComments } from './configurationManager'
 
 export class DebugService extends EventEmitter {
+  /** Guard timeout for waitForInitialized — prevents hanging if an adapter never sends 'initialized'. */
+  private static readonly INITIALIZED_TIMEOUT_MS = 10_000
+
   private sessions: Map<string, { session: DebugSession; client: DAPClient; process?: ChildProcess; workspaceFolder: string }> = new Map()
   private activeSessionId?: string
   private breakpoints: Map<string, BreakpointInfo[]> = new Map() // file path -> breakpoints
@@ -1033,8 +1036,8 @@ export class DebugService extends EventEmitter {
       }
       const timeout = setTimeout(() => {
         client.removeListener('initialized', onInit)
-        reject(new Error('Debug adapter did not send initialized event within 10 s'))
-      }, 10000)
+        reject(new Error(`Debug adapter did not send initialized event within ${DebugService.INITIALIZED_TIMEOUT_MS / 1000} s`))
+      }, DebugService.INITIALIZED_TIMEOUT_MS)
       const onInit = () => {
         clearTimeout(timeout)
         resolve()

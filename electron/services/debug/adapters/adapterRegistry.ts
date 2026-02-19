@@ -116,6 +116,10 @@ export const BUILTIN_ADAPTERS: AdapterDefinition[] = [
       {
         type: 'vscode-extension',
         extensionId: 'ms-vscode.js-debug',
+        // js-debug ships its DAP server under src/ even in the installed extension.
+        // This path is stable across both the stable and nightly builds and matches
+        // how the node adapter is resolved. If a future release moves the file,
+        // update this path to match (e.g. 'out/src/dapDebugServer.js').
         relativePath: 'src/dapDebugServer.js'
       },
       {

@@ -250,8 +250,8 @@ onUnmounted(() => {
 .mode-menu {
   position: fixed;
   min-width: 280px;
-  background: rgb(var(--mdui-color-surface-container-high));
-  background-color: rgb(var(--mdui-color-surface-container-high));
+  background: rgb(var(--mdui-color-surface-container-high, 45 45 45));
+  background-color: rgb(var(--mdui-color-surface-container-high, 45 45 45));
   border: 1px solid rgb(var(--mdui-color-outline-variant));
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);

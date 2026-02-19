@@ -51,6 +51,8 @@ export interface DetectedDebugger {
 export class AdapterManager {
   private resolvedAdapters: Map<AdapterType, ResolvedAdapter> = new Map()
   private cachedAvailability: Map<AdapterType, boolean> = new Map()
+  /** Cache of workspace folder → resolved venv Python path (or null if none found). */
+  private venvPythonCache: Map<string, string | null> = new Map()
 
   /**
    * Resolve the path to a debug adapter binary
@@ -78,9 +80,17 @@ export class AdapterManager {
    * Create a transport for the given adapter type
    */
   async createTransport(type: AdapterType, workspaceFolder?: string): Promise<ITransport> {
-    // For Python, try venv Python first (workspace-specific, bypasses global cache)
+    // For Python, try venv Python first (workspace-specific, bypasses global cache).
+    // The probe result (path or null) is memoized per workspace to avoid spawning
+    // a subprocess on every session start.
     if (type === 'python' && workspaceFolder) {
-      const venvPython = await this.findVenvPython(workspaceFolder)
+      let venvPython: string | null
+      if (this.venvPythonCache.has(workspaceFolder)) {
+        venvPython = this.venvPythonCache.get(workspaceFolder)!
+      } else {
+        venvPython = await this.findVenvPython(workspaceFolder)
+        this.venvPythonCache.set(workspaceFolder, venvPython)
+      }
       if (venvPython) {
         try {
           await execFileAsync(venvPython, ['-c', 'import debugpy'])
@@ -245,8 +255,8 @@ export class AdapterManager {
           detected.push({
             type: 'chrome',
             displayName: 'Chrome',
-            confidence: 'high',
-            reason: 'Found frontend project'
+            confidence: 'medium',
+            reason: 'Found index.html at workspace root'
           })
         }
       }
@@ -279,6 +289,7 @@ export class AdapterManager {
   clearCache(): void {
     this.resolvedAdapters.clear()
     this.cachedAvailability.clear()
+    this.venvPythonCache.clear()
   }
 
   // ============ Private Methods ============
@@ -516,14 +527,16 @@ export class AdapterManager {
       }
     }
 
-    // Try pyenv shims
+    // Try pyenv shims — check both python3 and python since pyenv may only expose one
     const pyenvRoot = process.env.PYENV_ROOT || path.join(os.homedir(), '.pyenv')
-    const pyenvShim = path.join(pyenvRoot, 'shims', 'python3')
-    try {
-      await fs.promises.access(pyenvShim, fs.constants.X_OK)
-      return pyenvShim
-    } catch {
-      // pyenv not available
+    for (const shimName of ['python3', 'python']) {
+      const pyenvShim = path.join(pyenvRoot, 'shims', shimName)
+      try {
+        await fs.promises.access(pyenvShim, fs.constants.X_OK)
+        return pyenvShim
+      } catch {
+        // pyenv shim not available
+      }
     }
 
     return null
