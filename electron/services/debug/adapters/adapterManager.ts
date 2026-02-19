@@ -3,6 +3,7 @@
  */
 import * as path from 'path'
 import * as fs from 'fs'
+import * as os from 'os'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { StdioTransport } from '../transports/stdioTransport'
@@ -77,6 +78,24 @@ export class AdapterManager {
    * Create a transport for the given adapter type
    */
   async createTransport(type: AdapterType, workspaceFolder?: string): Promise<ITransport> {
+    // For Python, try venv Python first (workspace-specific, bypasses global cache)
+    if (type === 'python' && workspaceFolder) {
+      const venvPython = await this.findVenvPython(workspaceFolder)
+      if (venvPython) {
+        try {
+          await execFileAsync(venvPython, ['-c', 'import debugpy'])
+          const options: StdioTransportOptions = {
+            adapterPath: venvPython,
+            adapterArgs: ['-m', 'debugpy.adapter'],
+            cwd: workspaceFolder
+          }
+          return new StdioTransport(options)
+        } catch {
+          // debugpy not available in this venv, fall through to global resolution
+        }
+      }
+    }
+
     const resolved = await this.resolveAdapter(type)
     if (!resolved) {
       throw new Error(`Debug adapter '${type}' not found. Please install the required debugger.`)
@@ -197,6 +216,39 @@ export class AdapterManager {
           confidence: 'high',
           reason: 'Found C/C++ files or build system'
         })
+      }
+
+      // Chrome / Frontend detection
+      if (!detected.some(d => d.type === 'chrome')) {
+        if (fileNames.includes('package.json')) {
+          try {
+            const pkgContent = await fs.promises.readFile(path.join(workspaceFolder, 'package.json'), 'utf-8')
+            const pkg = JSON.parse(pkgContent) as Record<string, unknown>
+            const scripts = pkg.scripts as Record<string, string> | undefined
+            if (scripts) {
+              const scriptValues = Object.values(scripts).join(' ')
+              if (scriptValues.includes('vite') || scriptValues.includes('next') ||
+                  scriptValues.includes('ng serve') || scriptValues.includes('webpack') ||
+                  scriptValues.includes('react-scripts')) {
+                detected.push({
+                  type: 'chrome',
+                  displayName: 'Chrome',
+                  confidence: 'high',
+                  reason: 'Found frontend project'
+                })
+              }
+            }
+          } catch { /* no package.json or invalid JSON */ }
+        }
+
+        if (!detected.some(d => d.type === 'chrome') && fileNames.includes('index.html')) {
+          detected.push({
+            type: 'chrome',
+            displayName: 'Chrome',
+            confidence: 'high',
+            reason: 'Found frontend project'
+          })
+        }
       }
 
       // Check file extensions for medium confidence
@@ -432,6 +484,46 @@ export class AdapterManager {
       }
     } catch {
       // npm config failed - npm may not be installed
+    }
+
+    return null
+  }
+
+  /**
+   * Find a Python binary inside a virtual environment in the workspace.
+   * Checks common venv directory names and pyenv shims.
+   * Returns the first accessible+executable Python path, or null if none found.
+   */
+  private async findVenvPython(workspaceFolder: string): Promise<string | null> {
+    const venvDirs = ['.venv', 'venv', 'env', '.env']
+    const isWindows = process.platform === 'win32'
+
+    for (const dir of venvDirs) {
+      const candidates = isWindows
+        ? [path.join(workspaceFolder, dir, 'Scripts', 'python.exe')]
+        : [
+            path.join(workspaceFolder, dir, 'bin', 'python3'),
+            path.join(workspaceFolder, dir, 'bin', 'python')
+          ]
+
+      for (const candidate of candidates) {
+        try {
+          await fs.promises.access(candidate, fs.constants.X_OK)
+          return candidate
+        } catch {
+          // Not accessible or not executable
+        }
+      }
+    }
+
+    // Try pyenv shims
+    const pyenvRoot = process.env.PYENV_ROOT || path.join(os.homedir(), '.pyenv')
+    const pyenvShim = path.join(pyenvRoot, 'shims', 'python3')
+    try {
+      await fs.promises.access(pyenvShim, fs.constants.X_OK)
+      return pyenvShim
+    } catch {
+      // pyenv not available
     }
 
     return null

@@ -843,8 +843,8 @@ export class DebugService extends EventEmitter {
       await client.start()
       return { client }
     } catch (err) {
-      // Fallback for Node.js: use standalone js-debug DAP server
-      if (config.type === 'node') {
+      // Fallback for Node.js and Chrome: use standalone js-debug DAP server
+      if (config.type === 'node' || config.type === 'chrome') {
         const serverPath = await ensureJsDebugServer()
         const { port, serverProcess } = await launchJsDebugServer(serverPath)
         const transport = new SocketTransport({ host: '127.0.0.1', port })
