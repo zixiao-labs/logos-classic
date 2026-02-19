@@ -109,9 +109,13 @@ export class DebugService extends EventEmitter {
       // Send launch/attach immediately after initialize — do NOT await the response yet.
       // Per DAP spec: the adapter defers responding to launch/attach until it receives
       // configurationDone. Awaiting launch before configurationDone deadlocks for 30 s.
+      //
+      // js-debug uses internal type identifiers 'pwa-node' / 'pwa-chrome'. VS Code's
+      // extension host normally performs this alias mapping before forwarding to the
+      // adapter. Since Logos talks to js-debug directly it must do the mapping itself.
       const launchOrAttachPromise = config.request === 'launch'
-        ? client.launch(this.prepareLaunchArgs(config as LaunchConfig, workspaceFolder))
-        : client.attach(this.prepareAttachArgs(config as AttachConfig, workspaceFolder))
+        ? client.launch(this.remapJsDebugType(this.prepareLaunchArgs(config as LaunchConfig, workspaceFolder)))
+        : client.attach(this.remapJsDebugType(this.prepareAttachArgs(config as AttachConfig, workspaceFolder)))
 
       // Wait for the adapter to emit the 'initialized' event, which signals it is ready
       // to receive breakpoint configuration before execution begins.
@@ -1002,6 +1006,18 @@ export class DebugService extends EventEmitter {
         sendResponse({})
       }
     })
+  }
+
+  /**
+   * Map user-facing debug type aliases to the internal identifiers js-debug expects.
+   * VS Code's extension host performs this mapping before forwarding to the adapter;
+   * since Logos communicates with js-debug directly the mapping must happen here.
+   */
+  private remapJsDebugType(args: object): object {
+    const JS_DEBUG_TYPES: Record<string, string> = { node: 'pwa-node', chrome: 'pwa-chrome' }
+    const a = args as Record<string, unknown>
+    const remapped = typeof a.type === 'string' ? JS_DEBUG_TYPES[a.type] : undefined
+    return remapped ? { ...a, type: remapped } : a
   }
 
   /**
