@@ -106,18 +106,25 @@ export class DebugService extends EventEmitter {
       const capabilities = await client.initialize(config.type)
       session.capabilities = capabilities
 
-      // Set initial breakpoints before launch/attach
+      // Send launch/attach immediately after initialize — do NOT await the response yet.
+      // Per DAP spec: the adapter defers responding to launch/attach until it receives
+      // configurationDone. Awaiting launch before configurationDone deadlocks for 30 s.
+      const launchOrAttachPromise = config.request === 'launch'
+        ? client.launch(this.prepareLaunchArgs(config as LaunchConfig, workspaceFolder))
+        : client.attach(this.prepareAttachArgs(config as AttachConfig, workspaceFolder))
+
+      // Wait for the adapter to emit the 'initialized' event, which signals it is ready
+      // to receive breakpoint configuration before execution begins.
+      await this.waitForInitialized(client)
+
+      // Set breakpoints now that the adapter is in the configuration phase
       await this.syncBreakpointsToAdapter(sessionId)
 
-      // Launch or attach
-      if (config.request === 'launch') {
-        await client.launch(this.prepareLaunchArgs(config as LaunchConfig, workspaceFolder))
-      } else {
-        await client.attach(this.prepareAttachArgs(config as AttachConfig, workspaceFolder))
-      }
-
-      // Signal configuration is done
+      // Signal configuration complete — this unblocks the adapter's launch/attach response
       await client.configurationDone()
+
+      // Now the adapter has responded (or will very shortly respond) to launch/attach
+      await launchOrAttachPromise
 
       // Update session state
       session.state = 'running' as SessionState
@@ -994,6 +1001,29 @@ export class DebugService extends EventEmitter {
         console.error('Failed to handle runInTerminal:', err)
         sendResponse({})
       }
+    })
+  }
+
+  /**
+   * Wait for the adapter's 'initialized' event before proceeding with configuration.
+   * The event may have already fired (e.g. for fast adapters), so we check the flag first.
+   * A 10-second guard prevents hanging forever if the adapter never sends initialized.
+   */
+  private waitForInitialized(client: DAPClient): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (client.initialized) {
+        resolve()
+        return
+      }
+      const timeout = setTimeout(() => {
+        client.removeListener('initialized', onInit)
+        reject(new Error('Debug adapter did not send initialized event within 10 s'))
+      }, 10000)
+      const onInit = () => {
+        clearTimeout(timeout)
+        resolve()
+      }
+      client.once('initialized', onInit)
     })
   }
 
