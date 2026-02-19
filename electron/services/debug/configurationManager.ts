@@ -176,7 +176,7 @@ export class ConfigurationManager {
           request: 'launch',
           name: 'Launch Chrome',
           url: 'http://localhost:3000',
-          webRoot: '${workspaceFolder}/src',
+          webRoot: '${workspaceFolder}',
           sourceMaps: true
         }
         break
@@ -321,6 +321,41 @@ export class ConfigurationManager {
     const configs: DebugConfig[] = []
 
     switch (type) {
+      case 'chrome': {
+        // Read package.json to detect dev server type and port
+        try {
+          const pkgContent = await fs.promises.readFile(path.join(workspaceFolder, 'package.json'), 'utf-8')
+          const pkg = JSON.parse(pkgContent) as Record<string, unknown>
+          const scripts = pkg.scripts as Record<string, string> | undefined
+          let port = 3000
+
+          if (scripts) {
+            const scriptValues = Object.values(scripts).join(' ')
+            if (scriptValues.includes('vite')) {
+              port = 5173
+            } else if (scriptValues.includes('ng serve')) {
+              port = 4200
+            } else if (scriptValues.includes('next dev')) {
+              port = 3000
+            }
+            // CRA / react-scripts / webpack default: 3000
+          }
+
+          configs.push({
+            type: 'chrome',
+            request: 'launch',
+            name: 'Launch Chrome',
+            url: `http://localhost:${port}`,
+            webRoot: '${workspaceFolder}',
+            sourceMaps: true
+          })
+        } catch {
+          // No package.json, use default config
+          configs.push(this.getDefaultLaunchConfig('chrome', workspaceFolder).config)
+        }
+        break
+      }
+
       case 'node': {
         // Read package.json for smart config
         try {

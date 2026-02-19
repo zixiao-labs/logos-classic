@@ -37,6 +37,9 @@ import type {
 export { stripJsonComments } from './configurationManager'
 
 export class DebugService extends EventEmitter {
+  /** Guard timeout for waitForInitialized — prevents hanging if an adapter never sends 'initialized'. */
+  private static readonly INITIALIZED_TIMEOUT_MS = 10_000
+
   private sessions: Map<string, { session: DebugSession; client: DAPClient; process?: ChildProcess; workspaceFolder: string }> = new Map()
   private activeSessionId?: string
   private breakpoints: Map<string, BreakpointInfo[]> = new Map() // file path -> breakpoints
@@ -106,18 +109,29 @@ export class DebugService extends EventEmitter {
       const capabilities = await client.initialize(config.type)
       session.capabilities = capabilities
 
-      // Set initial breakpoints before launch/attach
+      // Send launch/attach immediately after initialize — do NOT await the response yet.
+      // Per DAP spec: the adapter defers responding to launch/attach until it receives
+      // configurationDone. Awaiting launch before configurationDone deadlocks for 30 s.
+      //
+      // js-debug uses internal type identifiers 'pwa-node' / 'pwa-chrome'. VS Code's
+      // extension host normally performs this alias mapping before forwarding to the
+      // adapter. Since Logos talks to js-debug directly it must do the mapping itself.
+      const launchOrAttachPromise = config.request === 'launch'
+        ? client.launch(this.remapJsDebugType(this.prepareLaunchArgs(config as LaunchConfig, workspaceFolder)))
+        : client.attach(this.remapJsDebugType(this.prepareAttachArgs(config as AttachConfig, workspaceFolder)))
+
+      // Wait for the adapter to emit the 'initialized' event, which signals it is ready
+      // to receive breakpoint configuration before execution begins.
+      await this.waitForInitialized(client)
+
+      // Set breakpoints now that the adapter is in the configuration phase
       await this.syncBreakpointsToAdapter(sessionId)
 
-      // Launch or attach
-      if (config.request === 'launch') {
-        await client.launch(this.prepareLaunchArgs(config as LaunchConfig, workspaceFolder))
-      } else {
-        await client.attach(this.prepareAttachArgs(config as AttachConfig, workspaceFolder))
-      }
-
-      // Signal configuration is done
+      // Signal configuration complete — this unblocks the adapter's launch/attach response
       await client.configurationDone()
+
+      // Now the adapter has responded (or will very shortly respond) to launch/attach
+      await launchOrAttachPromise
 
       // Update session state
       session.state = 'running' as SessionState
@@ -843,8 +857,8 @@ export class DebugService extends EventEmitter {
       await client.start()
       return { client }
     } catch (err) {
-      // Fallback for Node.js: use standalone js-debug DAP server
-      if (config.type === 'node') {
+      // Fallback for Node.js and Chrome: use standalone js-debug DAP server
+      if (config.type === 'node' || config.type === 'chrome') {
         const serverPath = await ensureJsDebugServer()
         const { port, serverProcess } = await launchJsDebugServer(serverPath)
         const transport = new SocketTransport({ host: '127.0.0.1', port })
@@ -994,6 +1008,41 @@ export class DebugService extends EventEmitter {
         console.error('Failed to handle runInTerminal:', err)
         sendResponse({})
       }
+    })
+  }
+
+  /**
+   * Map user-facing debug type aliases to the internal identifiers js-debug expects.
+   * VS Code's extension host performs this mapping before forwarding to the adapter;
+   * since Logos communicates with js-debug directly the mapping must happen here.
+   */
+  private remapJsDebugType(args: object): object {
+    const JS_DEBUG_TYPES: Record<string, string> = { node: 'pwa-node', chrome: 'pwa-chrome' }
+    const a = args as Record<string, unknown>
+    const remapped = typeof a.type === 'string' ? JS_DEBUG_TYPES[a.type] : undefined
+    return remapped ? { ...a, type: remapped } : a
+  }
+
+  /**
+   * Wait for the adapter's 'initialized' event before proceeding with configuration.
+   * The event may have already fired (e.g. for fast adapters), so we check the flag first.
+   * A 10-second guard prevents hanging forever if the adapter never sends initialized.
+   */
+  private waitForInitialized(client: DAPClient): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (client.initialized) {
+        resolve()
+        return
+      }
+      const timeout = setTimeout(() => {
+        client.removeListener('initialized', onInit)
+        reject(new Error(`Debug adapter did not send initialized event within ${DebugService.INITIALIZED_TIMEOUT_MS / 1000} s`))
+      }, DebugService.INITIALIZED_TIMEOUT_MS)
+      const onInit = () => {
+        clearTimeout(timeout)
+        resolve()
+      }
+      client.once('initialized', onInit)
     })
   }
 

@@ -7,7 +7,7 @@ import * as os from 'os'
 /**
  * Supported debug adapter types
  */
-export type AdapterType = 'node' | 'python' | 'cppdbg' | 'lldb' | 'go'
+export type AdapterType = 'node' | 'chrome' | 'python' | 'cppdbg' | 'lldb' | 'go'
 
 /**
  * Information about a debug adapter
@@ -103,6 +103,38 @@ export const BUILTIN_ADAPTERS: AdapterDefinition[] = [
       cwd: '${workspaceFolder}',
       console: 'integratedTerminal',
       skipFiles: ['<node_internals>/**']
+    }
+  },
+
+  // Chrome / Browser debugging (uses js-debug for CDP↔DAP bridge)
+  {
+    type: 'chrome',
+    displayName: 'Chrome',
+    languages: ['javascript', 'typescript', 'html'],
+    description: 'Debug Chrome browser applications using js-debug',
+    resolvePaths: [
+      {
+        type: 'vscode-extension',
+        extensionId: 'ms-vscode.js-debug',
+        // js-debug ships its DAP server under src/ even in the installed extension.
+        // This path is stable across both the stable and nightly builds and matches
+        // how the node adapter is resolved. If a future release moves the file,
+        // update this path to match (e.g. 'out/src/dapDebugServer.js').
+        relativePath: 'src/dapDebugServer.js'
+      },
+      {
+        type: 'vscode-extension',
+        extensionId: 'ms-vscode.js-debug-nightly',
+        relativePath: 'src/dapDebugServer.js'
+      }
+    ],
+    defaultLaunchConfig: {
+      type: 'chrome',
+      request: 'launch',
+      name: 'Launch Chrome',
+      url: 'http://localhost:3000',
+      webRoot: '${workspaceFolder}',
+      sourceMaps: true
     }
   },
 

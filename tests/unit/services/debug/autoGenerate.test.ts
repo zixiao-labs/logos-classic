@@ -350,4 +350,84 @@ describe('DebugService - autoGenerateConfigurations', () => {
     expect(configs[0].type).toBe('cppdbg')
     expect(configs[0].program).toContain('myapp')
   })
+
+  it('generates Chrome config with port 5173 from Vite package.json', async () => {
+    const { DebugService } = await import('../../../../electron/services/debug/debugService')
+
+    mockDetectDebuggers.mockResolvedValue([
+      { type: 'chrome', displayName: 'Chrome', confidence: 'high', reason: 'Found frontend project' }
+    ])
+
+    fsMock.readFile.mockImplementation(async (filePath: string) => {
+      if (typeof filePath === 'string' && filePath.includes('package.json')) {
+        return JSON.stringify({
+          scripts: { dev: 'vite', build: 'vite build', preview: 'vite preview' }
+        })
+      }
+      throw new Error('not found')
+    })
+    fsMock.access.mockRejectedValue(new Error('not found'))
+
+    const service = new DebugService(() => null)
+    const configs = await service.autoGenerateConfigurations('/workspace')
+
+    expect(configs.length).toBeGreaterThanOrEqual(1)
+    const chromeConfig = configs.find(c => c.type === 'chrome')
+    expect(chromeConfig).toBeDefined()
+    expect(chromeConfig?.url).toBe('http://localhost:5173')
+    expect(chromeConfig?.webRoot).toBe('${workspaceFolder}')
+    expect(chromeConfig?.sourceMaps).toBe(true)
+  })
+
+  it('generates Chrome config with port 3000 from CRA package.json', async () => {
+    const { DebugService } = await import('../../../../electron/services/debug/debugService')
+
+    mockDetectDebuggers.mockResolvedValue([
+      { type: 'chrome', displayName: 'Chrome', confidence: 'high', reason: 'Found frontend project' }
+    ])
+
+    fsMock.readFile.mockImplementation(async (filePath: string) => {
+      if (typeof filePath === 'string' && filePath.includes('package.json')) {
+        return JSON.stringify({
+          scripts: { start: 'react-scripts start', build: 'react-scripts build' }
+        })
+      }
+      throw new Error('not found')
+    })
+    fsMock.access.mockRejectedValue(new Error('not found'))
+
+    const service = new DebugService(() => null)
+    const configs = await service.autoGenerateConfigurations('/workspace')
+
+    expect(configs.length).toBeGreaterThanOrEqual(1)
+    const chromeConfig = configs.find(c => c.type === 'chrome')
+    expect(chromeConfig).toBeDefined()
+    expect(chromeConfig?.url).toBe('http://localhost:3000')
+  })
+
+  it('generates Chrome config with port 4200 from Angular package.json', async () => {
+    const { DebugService } = await import('../../../../electron/services/debug/debugService')
+
+    mockDetectDebuggers.mockResolvedValue([
+      { type: 'chrome', displayName: 'Chrome', confidence: 'high', reason: 'Found frontend project' }
+    ])
+
+    fsMock.readFile.mockImplementation(async (filePath: string) => {
+      if (typeof filePath === 'string' && filePath.includes('package.json')) {
+        return JSON.stringify({
+          scripts: { start: 'ng serve', build: 'ng build' }
+        })
+      }
+      throw new Error('not found')
+    })
+    fsMock.access.mockRejectedValue(new Error('not found'))
+
+    const service = new DebugService(() => null)
+    const configs = await service.autoGenerateConfigurations('/workspace')
+
+    expect(configs.length).toBeGreaterThanOrEqual(1)
+    const chromeConfig = configs.find(c => c.type === 'chrome')
+    expect(chromeConfig).toBeDefined()
+    expect(chromeConfig?.url).toBe('http://localhost:4200')
+  })
 })

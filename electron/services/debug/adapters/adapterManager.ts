@@ -3,6 +3,7 @@
  */
 import * as path from 'path'
 import * as fs from 'fs'
+import * as os from 'os'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { StdioTransport } from '../transports/stdioTransport'
@@ -50,6 +51,8 @@ export interface DetectedDebugger {
 export class AdapterManager {
   private resolvedAdapters: Map<AdapterType, ResolvedAdapter> = new Map()
   private cachedAvailability: Map<AdapterType, boolean> = new Map()
+  /** Cache of workspace folder → resolved venv Python path (or null if none found). */
+  private venvPythonCache: Map<string, string | null> = new Map()
 
   /**
    * Resolve the path to a debug adapter binary
@@ -77,6 +80,32 @@ export class AdapterManager {
    * Create a transport for the given adapter type
    */
   async createTransport(type: AdapterType, workspaceFolder?: string): Promise<ITransport> {
+    // For Python, try venv Python first (workspace-specific, bypasses global cache).
+    // The probe result (path or null) is memoized per workspace to avoid spawning
+    // a subprocess on every session start.
+    if (type === 'python' && workspaceFolder) {
+      let venvPython: string | null
+      if (this.venvPythonCache.has(workspaceFolder)) {
+        venvPython = this.venvPythonCache.get(workspaceFolder)!
+      } else {
+        venvPython = await this.findVenvPython(workspaceFolder)
+        this.venvPythonCache.set(workspaceFolder, venvPython)
+      }
+      if (venvPython) {
+        try {
+          await execFileAsync(venvPython, ['-c', 'import debugpy'])
+          const options: StdioTransportOptions = {
+            adapterPath: venvPython,
+            adapterArgs: ['-m', 'debugpy.adapter'],
+            cwd: workspaceFolder
+          }
+          return new StdioTransport(options)
+        } catch {
+          // debugpy not available in this venv, fall through to global resolution
+        }
+      }
+    }
+
     const resolved = await this.resolveAdapter(type)
     if (!resolved) {
       throw new Error(`Debug adapter '${type}' not found. Please install the required debugger.`)
@@ -199,6 +228,39 @@ export class AdapterManager {
         })
       }
 
+      // Chrome / Frontend detection
+      if (!detected.some(d => d.type === 'chrome')) {
+        if (fileNames.includes('package.json')) {
+          try {
+            const pkgContent = await fs.promises.readFile(path.join(workspaceFolder, 'package.json'), 'utf-8')
+            const pkg = JSON.parse(pkgContent) as Record<string, unknown>
+            const scripts = pkg.scripts as Record<string, string> | undefined
+            if (scripts) {
+              const scriptValues = Object.values(scripts).join(' ')
+              if (scriptValues.includes('vite') || scriptValues.includes('next') ||
+                  scriptValues.includes('ng serve') || scriptValues.includes('webpack') ||
+                  scriptValues.includes('react-scripts')) {
+                detected.push({
+                  type: 'chrome',
+                  displayName: 'Chrome',
+                  confidence: 'high',
+                  reason: 'Found frontend project'
+                })
+              }
+            }
+          } catch { /* no package.json or invalid JSON */ }
+        }
+
+        if (!detected.some(d => d.type === 'chrome') && fileNames.includes('index.html')) {
+          detected.push({
+            type: 'chrome',
+            displayName: 'Chrome',
+            confidence: 'medium',
+            reason: 'Found index.html at workspace root'
+          })
+        }
+      }
+
       // Check file extensions for medium confidence
       for (const file of files) {
         const ext = path.extname(file).toLowerCase()
@@ -227,6 +289,7 @@ export class AdapterManager {
   clearCache(): void {
     this.resolvedAdapters.clear()
     this.cachedAvailability.clear()
+    this.venvPythonCache.clear()
   }
 
   // ============ Private Methods ============
@@ -432,6 +495,48 @@ export class AdapterManager {
       }
     } catch {
       // npm config failed - npm may not be installed
+    }
+
+    return null
+  }
+
+  /**
+   * Find a Python binary inside a virtual environment in the workspace.
+   * Checks common venv directory names and pyenv shims.
+   * Returns the first accessible+executable Python path, or null if none found.
+   */
+  private async findVenvPython(workspaceFolder: string): Promise<string | null> {
+    const venvDirs = ['.venv', 'venv', 'env', '.env']
+    const isWindows = process.platform === 'win32'
+
+    for (const dir of venvDirs) {
+      const candidates = isWindows
+        ? [path.join(workspaceFolder, dir, 'Scripts', 'python.exe')]
+        : [
+            path.join(workspaceFolder, dir, 'bin', 'python3'),
+            path.join(workspaceFolder, dir, 'bin', 'python')
+          ]
+
+      for (const candidate of candidates) {
+        try {
+          await fs.promises.access(candidate, fs.constants.X_OK)
+          return candidate
+        } catch {
+          // Not accessible or not executable
+        }
+      }
+    }
+
+    // Try pyenv shims — check both python3 and python since pyenv may only expose one
+    const pyenvRoot = process.env.PYENV_ROOT || path.join(os.homedir(), '.pyenv')
+    for (const shimName of ['python3', 'python']) {
+      const pyenvShim = path.join(pyenvRoot, 'shims', shimName)
+      try {
+        await fs.promises.access(pyenvShim, fs.constants.X_OK)
+        return pyenvShim
+      } catch {
+        // pyenv shim not available
+      }
     }
 
     return null

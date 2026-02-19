@@ -205,8 +205,8 @@ onUnmounted(() => {
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
-  background: var(--mdui-color-surface-container-high);
-  border: 1px solid var(--mdui-color-outline-variant);
+  background: rgb(var(--mdui-color-surface-container-high));
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
   border-radius: 8px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   -webkit-app-region: no-drag;
@@ -216,10 +216,10 @@ onUnmounted(() => {
 .session-selector {
   font-size: 11px;
   padding: 2px 6px;
-  border: 1px solid var(--mdui-color-outline-variant);
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
   border-radius: 4px;
-  background: var(--mdui-color-surface);
-  color: var(--mdui-color-on-surface);
+  background: rgb(var(--mdui-color-surface));
+  color: rgb(var(--mdui-color-on-surface));
   outline: none;
   max-width: 140px;
   cursor: pointer;
@@ -234,13 +234,13 @@ onUnmounted(() => {
 .toolbar-buttons mdui-button-icon {
   --mdui-comp-icon-button-size: 28px;
   --mdui-comp-icon-button-shape-corner: 4px;
-  color: var(--mdui-color-on-surface);
+  color: rgb(var(--mdui-color-on-surface));
 }
 
 .toolbar-separator {
   width: 1px;
   height: 20px;
-  background: var(--mdui-color-outline-variant);
+  background: rgb(var(--mdui-color-outline-variant));
   margin: 0 2px;
 }
 
@@ -250,7 +250,7 @@ onUnmounted(() => {
   cursor: grab;
   background-image: radial-gradient(
     circle,
-    var(--mdui-color-outline) 1px,
+    rgb(var(--mdui-color-outline)) 1px,
     transparent 1px
   );
   background-size: 4px 4px;
