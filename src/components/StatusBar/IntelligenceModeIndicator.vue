@@ -250,9 +250,9 @@ onUnmounted(() => {
 .mode-menu {
   position: fixed;
   min-width: 280px;
-  background: var(--mdui-color-surface-container-high, #2d2d2d);
-  background-color: var(--mdui-color-surface-container-high, #2d2d2d);
-  border: 1px solid var(--mdui-color-outline-variant);
+  background: rgb(var(--mdui-color-surface-container-high));
+  background-color: rgb(var(--mdui-color-surface-container-high));
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
   padding: 8px;
@@ -269,11 +269,11 @@ onUnmounted(() => {
 }
 
 .menu-item:hover {
-  background: var(--mdui-color-surface-container-highest);
+  background: rgb(var(--mdui-color-surface-container-highest));
 }
 
 .menu-item.selected {
-  background: var(--mdui-color-secondary-container);
+  background: rgb(var(--mdui-color-secondary-container));
 }
 
 .menu-item-header {
@@ -286,24 +286,24 @@ onUnmounted(() => {
 .menu-item-header mdui-icon-flash-on,
 .menu-item-header mdui-icon-flash-off {
   font-size: 18px;
-  color: var(--mdui-color-primary);
+  color: rgb(var(--mdui-color-primary));
 }
 
 .menu-item-title {
   font-size: 14px;
   font-weight: 500;
-  color: var(--mdui-color-on-surface);
+  color: rgb(var(--mdui-color-on-surface));
   flex: 1;
 }
 
 .check-icon {
   font-size: 16px;
-  color: var(--mdui-color-primary);
+  color: rgb(var(--mdui-color-primary));
 }
 
 .menu-item-description {
   font-size: 12px;
-  color: var(--mdui-color-on-surface-variant);
+  color: rgb(var(--mdui-color-on-surface-variant));
   margin-bottom: 8px;
   padding-left: 26px;
 }
@@ -333,13 +333,13 @@ onUnmounted(() => {
 
 .menu-item.auto-select mdui-icon-auto-fix-high {
   font-size: 18px;
-  color: var(--mdui-color-on-surface-variant);
+  color: rgb(var(--mdui-color-on-surface-variant));
 }
 
 .menu-item.auto-select span {
   flex: 1;
   font-size: 13px;
-  color: var(--mdui-color-on-surface);
+  color: rgb(var(--mdui-color-on-surface));
 }
 
 .menu-item.auto-select mdui-checkbox {
@@ -348,7 +348,7 @@ onUnmounted(() => {
 
 .indexing-info {
   padding: 12px;
-  background: var(--mdui-color-surface-container);
+  background: rgb(var(--mdui-color-surface-container));
   border-radius: 6px;
   margin-top: 8px;
 }
@@ -356,26 +356,26 @@ onUnmounted(() => {
 .indexing-phase {
   font-size: 12px;
   font-weight: 500;
-  color: var(--mdui-color-primary);
+  color: rgb(var(--mdui-color-primary));
   margin-bottom: 4px;
 }
 
 .indexing-file {
   font-size: 11px;
-  color: var(--mdui-color-on-surface-variant);
+  color: rgb(var(--mdui-color-on-surface-variant));
   margin-bottom: 4px;
   font-family: monospace;
 }
 
 .indexing-stats {
   font-size: 11px;
-  color: var(--mdui-color-on-surface-variant);
+  color: rgb(var(--mdui-color-on-surface-variant));
 }
 
 /* 项目分析信息样式 */
 .project-analysis {
   padding: 12px;
-  background: var(--mdui-color-surface-container);
+  background: rgb(var(--mdui-color-surface-container));
   border-radius: 6px;
   margin-top: 8px;
 }
@@ -383,7 +383,7 @@ onUnmounted(() => {
 .analysis-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--mdui-color-on-surface);
+  color: rgb(var(--mdui-color-on-surface));
   margin-bottom: 8px;
 }
 
@@ -401,12 +401,12 @@ onUnmounted(() => {
 }
 
 .stat-label {
-  color: var(--mdui-color-on-surface-variant);
+  color: rgb(var(--mdui-color-on-surface-variant));
   font-weight: 500;
 }
 
 .stat-value {
-  color: var(--mdui-color-on-surface);
+  color: rgb(var(--mdui-color-on-surface));
   font-family: monospace;
 }
 
@@ -415,10 +415,10 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   padding: 8px;
-  background: var(--mdui-color-primary-container);
+  background: rgb(var(--mdui-color-primary-container));
   border-radius: 4px;
   font-size: 11px;
-  color: var(--mdui-color-on-primary-container);
+  color: rgb(var(--mdui-color-on-primary-container));
   line-height: 1.4;
 }
 

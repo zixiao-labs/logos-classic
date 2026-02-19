@@ -194,8 +194,8 @@ const copyHash = async () => {
 
 .card-header {
   padding: 12px 16px;
-  background: var(--mdui-color-surface-container-highest);
-  border-bottom: 1px solid var(--mdui-color-outline-variant);
+  background: rgb(var(--mdui-color-surface-container-highest));
+  border-bottom: 1px solid rgb(var(--mdui-color-outline-variant));
 }
 
 .commit-hash {
@@ -207,14 +207,14 @@ const copyHash = async () => {
 
 .commit-hash mdui-icon-commit {
   font-size: 16px;
-  color: var(--mdui-color-primary);
+  color: rgb(var(--mdui-color-primary));
 }
 
 .commit-hash .hash {
   font-family: 'JetBrains Mono', monospace;
   font-size: 14px;
   font-weight: 500;
-  color: var(--mdui-color-primary);
+  color: rgb(var(--mdui-color-primary));
 }
 
 .commit-hash .copy-btn {
@@ -232,7 +232,7 @@ const copyHash = async () => {
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: var(--mdui-color-on-surface-variant);
+  color: rgb(var(--mdui-color-on-surface-variant));
 }
 
 .author-info mdui-icon-person {
@@ -241,7 +241,7 @@ const copyHash = async () => {
 
 .author-info .author {
   font-weight: 500;
-  color: var(--mdui-color-on-surface);
+  color: rgb(var(--mdui-color-on-surface));
 }
 
 .author-info .email {
@@ -257,14 +257,14 @@ const copyHash = async () => {
   font-size: 14px;
   font-weight: 500;
   line-height: 1.4;
-  color: var(--mdui-color-on-surface);
+  color: rgb(var(--mdui-color-on-surface));
 }
 
 .message-body {
   margin-top: 8px;
   font-size: 13px;
   line-height: 1.5;
-  color: var(--mdui-color-on-surface-variant);
+  color: rgb(var(--mdui-color-on-surface-variant));
   white-space: pre-wrap;
   max-height: 80px;
   overflow-y: auto;
@@ -272,8 +272,8 @@ const copyHash = async () => {
 
 .card-meta {
   padding: 8px 16px;
-  border-top: 1px solid var(--mdui-color-outline-variant);
-  background: var(--mdui-color-surface-container);
+  border-top: 1px solid rgb(var(--mdui-color-outline-variant));
+  background: rgb(var(--mdui-color-surface-container));
 }
 
 .time-info {
@@ -281,7 +281,7 @@ const copyHash = async () => {
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: var(--mdui-color-on-surface-variant);
+  color: rgb(var(--mdui-color-on-surface-variant));
   margin-bottom: 8px;
 }
 
@@ -313,22 +313,22 @@ const copyHash = async () => {
 }
 
 .stat.additions {
-  color: var(--mdui-color-tertiary, #4caf50);
+  color: rgb(var(--mdui-color-tertiary, #4caf50));
 }
 
 .stat.deletions {
-  color: var(--mdui-color-error, #f44336);
+  color: rgb(var(--mdui-color-error, #f44336));
 }
 
 .stat.files {
-  color: var(--mdui-color-on-surface-variant);
+  color: rgb(var(--mdui-color-on-surface-variant));
 }
 
 .card-actions {
   display: flex;
   gap: 8px;
   padding: 8px 12px;
-  border-top: 1px solid var(--mdui-color-outline-variant);
+  border-top: 1px solid rgb(var(--mdui-color-outline-variant));
 }
 
 .card-actions mdui-button {
@@ -339,9 +339,9 @@ const copyHash = async () => {
 
 .parents-info {
   padding: 8px 16px;
-  border-top: 1px solid var(--mdui-color-outline-variant);
+  border-top: 1px solid rgb(var(--mdui-color-outline-variant));
   font-size: 12px;
-  color: var(--mdui-color-on-surface-variant);
+  color: rgb(var(--mdui-color-on-surface-variant));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -354,7 +354,7 @@ const copyHash = async () => {
 .parent-hash {
   font-family: 'JetBrains Mono', monospace;
   padding: 2px 6px;
-  background: var(--mdui-color-surface-container-highest);
+  background: rgb(var(--mdui-color-surface-container-highest));
   border-radius: 4px;
 }
 
