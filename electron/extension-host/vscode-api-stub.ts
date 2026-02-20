@@ -3360,6 +3360,155 @@ export namespace authentication {
 }
 
 // ============================================================================
+// Debug API
+// ============================================================================
+
+/**
+ * Descriptor for a debug adapter that runs as a child process communicating via stdio.
+ */
+export class DebugAdapterExecutable {
+  readonly command: string
+  readonly args: string[]
+  readonly options?: { env?: Record<string, string>; cwd?: string }
+
+  constructor(
+    command: string,
+    args: string[] = [],
+    options?: { env?: Record<string, string>; cwd?: string }
+  ) {
+    this.command = command
+    this.args = args
+    this.options = options
+  }
+}
+
+/**
+ * Descriptor for a debug adapter that is already running on a given host and port.
+ */
+export class DebugAdapterServer {
+  readonly port: number
+  readonly host: string
+
+  constructor(port: number, host: string = 'localhost') {
+    this.port = port
+    this.host = host
+  }
+}
+
+/**
+ * Descriptor for a debug adapter implemented inline.
+ * Logos does not support inline adapters; calls will be ignored.
+ */
+export class DebugAdapterInlineImplementation {
+  // Not supported in Logos — placeholder so extensions don't throw on construction.
+}
+
+type SerializedDescriptor =
+  | { type: 'executable'; command: string; args: string[]; options?: { env?: Record<string, string>; cwd?: string } }
+  | { type: 'server'; host: string; port: number }
+
+type DebugAdapterDescriptorFactory = {
+  createDebugAdapterDescriptor(
+    session: { id: string; type: string; name: string; configuration: Record<string, unknown>; workspaceFolder?: { uri: Uri; name: string } },
+    executable: DebugAdapterExecutable | undefined
+  ): DebugAdapterExecutable | DebugAdapterServer | undefined | Promise<DebugAdapterExecutable | DebugAdapterServer | undefined>
+}
+
+type DebugConfigurationProvider = {
+  provideDebugConfigurations?: (folder: unknown, token?: unknown) => Promise<Record<string, unknown>[]>
+  resolveDebugConfiguration?: (folder: unknown, config: Record<string, unknown>, token?: unknown) => Promise<Record<string, unknown> | null | undefined>
+  resolveDebugConfigurationWithSubstitutedVariables?: (folder: unknown, config: Record<string, unknown>, token?: unknown) => Promise<Record<string, unknown> | null | undefined>
+}
+
+const _debugAdapterFactories = new Map<string, DebugAdapterDescriptorFactory>()
+
+/**
+ * Called by the extension host process when the main process requests a debug
+ * adapter descriptor. Returns a serialized descriptor, or null if no extension
+ * has registered a factory for this debug type.
+ */
+export async function __internalCreateDebugAdapterDescriptor(
+  debugType: string,
+  session: { id: string; type: string; name: string; configuration: Record<string, unknown> }
+): Promise<SerializedDescriptor | null> {
+  const factory = _debugAdapterFactories.get(debugType)
+  if (!factory) return null
+
+  try {
+    const sessionObj = { ...session, workspaceFolder: undefined as undefined | { uri: Uri; name: string } }
+    const descriptor = await factory.createDebugAdapterDescriptor(sessionObj, undefined)
+    if (!descriptor) return null
+
+    if (descriptor instanceof DebugAdapterExecutable) {
+      return { type: 'executable', command: descriptor.command, args: descriptor.args, options: descriptor.options }
+    }
+    if (descriptor instanceof DebugAdapterServer) {
+      return { type: 'server', host: descriptor.host, port: descriptor.port }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export namespace debug {
+  const onDidStartDebugSessionEmitter = new EventEmitter<unknown>()
+  const onDidTerminateDebugSessionEmitter = new EventEmitter<unknown>()
+  const onDidChangeActiveDebugSessionEmitter = new EventEmitter<unknown>()
+  const onDidReceiveDebugSessionCustomEventEmitter = new EventEmitter<unknown>()
+  const onDidChangeBreakpointsEmitter = new EventEmitter<unknown>()
+
+  export const onDidStartDebugSession: Event<unknown> = onDidStartDebugSessionEmitter.event
+  export const onDidTerminateDebugSession: Event<unknown> = onDidTerminateDebugSessionEmitter.event
+  export const onDidChangeActiveDebugSession: Event<unknown> = onDidChangeActiveDebugSessionEmitter.event
+  export const onDidReceiveDebugSessionCustomEvent: Event<unknown> = onDidReceiveDebugSessionCustomEventEmitter.event
+  export const onDidChangeBreakpoints: Event<unknown> = onDidChangeBreakpointsEmitter.event
+
+  export let activeDebugSession: unknown = undefined
+  export const activeDebugConsole = {
+    append(_value: string): void {},
+    appendLine(_value: string): void {}
+  }
+  export const breakpoints: unknown[] = []
+
+  export function registerDebugAdapterDescriptorFactory(
+    debugType: string,
+    factory: DebugAdapterDescriptorFactory
+  ): Disposable {
+    _debugAdapterFactories.set(debugType, factory)
+    return new Disposable(() => { _debugAdapterFactories.delete(debugType) })
+  }
+
+  export function registerDebugConfigurationProvider(
+    _debugType: string,
+    _provider: DebugConfigurationProvider
+  ): Disposable {
+    return new Disposable(() => {})
+  }
+
+  export function registerDebugAdapterTrackerFactory(
+    _debugType: string,
+    _factory: unknown
+  ): Disposable {
+    return new Disposable(() => {})
+  }
+
+  export function startDebugging(
+    _folder: unknown,
+    _nameOrConfig: string | Record<string, unknown>
+  ): Promise<boolean> {
+    return Promise.resolve(false)
+  }
+
+  export function stopDebugging(_session?: unknown): Promise<void> {
+    return Promise.resolve()
+  }
+
+  export function addBreakpoints(_breakpoints: unknown[]): void {}
+  export function removeBreakpoints(_breakpoints: unknown[]): void {}
+}
+
+// ============================================================================
 // Export all as module
 // ============================================================================
 
@@ -3412,5 +3561,9 @@ export const vscodeModule = {
   languages,
   extensions,
   chat,
-  authentication
+  authentication,
+  debug,
+  DebugAdapterExecutable,
+  DebugAdapterServer,
+  DebugAdapterInlineImplementation
 }

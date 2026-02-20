@@ -3,7 +3,8 @@
  */
 import { ipcMain, BrowserWindow } from 'electron'
 import { getDebugService, cleanupDebugService } from './debugService'
-import type { DebugConfig } from './types'
+import { getAdapterManager } from './adapters/adapterManager'
+import type { DebugConfig, DataBreakpointAccessType } from './types'
 
 export function registerDebugHandlers(getMainWindow: () => BrowserWindow | null): void {
   const debugService = getDebugService(getMainWindow)
@@ -426,6 +427,63 @@ export function registerDebugHandlers(getMainWindow: () => BrowserWindow | null)
 
   ipcMain.handle('debug:getActiveFile', () => {
     return { success: true, data: debugService.getActiveFile() }
+  })
+
+  // ============ Data Breakpoints (Watchpoints) ============
+
+  ipcMain.handle('debug:getDataBreakpointInfo', async (
+    _,
+    variablesReference: number,
+    name: string,
+    frameId?: number,
+    sessionId?: string
+  ) => {
+    try {
+      const result = await debugService.getDataBreakpointInfo(variablesReference, name, frameId, sessionId)
+      return { success: true, data: result }
+    } catch (error) {
+      return { success: false, error: (error as Error).message }
+    }
+  })
+
+  ipcMain.handle('debug:addDataBreakpoint', async (
+    _,
+    dataId: string,
+    name: string,
+    accessType?: DataBreakpointAccessType,
+    sessionId?: string
+  ) => {
+    try {
+      const bp = await debugService.addDataBreakpoint(dataId, name, accessType, sessionId)
+      return { success: true, data: bp }
+    } catch (error) {
+      return { success: false, error: (error as Error).message }
+    }
+  })
+
+  ipcMain.handle('debug:removeDataBreakpoint', async (_, id: string, sessionId?: string) => {
+    try {
+      await debugService.removeDataBreakpoint(id, sessionId)
+      return { success: true }
+    } catch (error) {
+      return { success: false, error: (error as Error).message }
+    }
+  })
+
+  ipcMain.handle('debug:getDataBreakpoints', () => {
+    return { success: true, data: debugService.getDataBreakpoints() }
+  })
+
+  // ============ Adapter Install Instructions ============
+
+  ipcMain.handle('debug:getInstallInstructions', (_, type: string) => {
+    try {
+      const adapterManager = getAdapterManager()
+      const instructions = adapterManager.getInstallInstructions(type)
+      return { success: true, data: instructions }
+    } catch (error) {
+      return { success: false, error: (error as Error).message }
+    }
   })
 }
 

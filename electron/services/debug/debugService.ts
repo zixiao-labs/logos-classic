@@ -30,7 +30,10 @@ import type {
   Variable,
   Thread,
   LaunchConfigFile,
-  DebugConsoleMessage
+  DebugConsoleMessage,
+  DataBreakpoint,
+  DataBreakpointAccessType,
+  DataBreakpointInfoResult
 } from './types'
 
 // Re-export stripJsonComments for backward compatibility
@@ -43,9 +46,11 @@ export class DebugService extends EventEmitter {
   private sessions: Map<string, { session: DebugSession; client: DAPClient; process?: ChildProcess; workspaceFolder: string }> = new Map()
   private activeSessionId?: string
   private breakpoints: Map<string, BreakpointInfo[]> = new Map() // file path -> breakpoints
+  private dataBreakpoints: DataBreakpoint[] = []
   private watchExpressions: WatchExpression[] = []
   private getMainWindow: () => BrowserWindow | null
   private nextBreakpointId: number = 1
+  private nextDataBreakpointId: number = 1
   private nextWatchId: number = 1
   private configManager: ConfigurationManager
 
@@ -763,6 +768,111 @@ export class DebugService extends EventEmitter {
     return [...this.watchExpressions]
   }
 
+  // ============ Data Breakpoints (Watchpoints) ============
+
+  /**
+   * Query the active adapter for watchpoint info on a variable.
+   * Must be called while the session is paused so variablesReference is valid.
+   */
+  async getDataBreakpointInfo(
+    variablesReference: number,
+    name: string,
+    frameId?: number,
+    sessionId?: string
+  ): Promise<DataBreakpointInfoResult> {
+    const entry = this.getSessionEntry(sessionId)
+    if (!entry) {
+      return { dataId: null, description: '没有活动的调试会话' }
+    }
+    return entry.client.dataBreakpointInfo(variablesReference, name, frameId)
+  }
+
+  /**
+   * Add a data breakpoint (watchpoint) and push the updated list to the adapter.
+   */
+  async addDataBreakpoint(
+    dataId: string,
+    name: string,
+    accessType?: DataBreakpointAccessType,
+    sessionId?: string
+  ): Promise<DataBreakpoint> {
+    const bp: DataBreakpoint = {
+      id: `dbp_${this.nextDataBreakpointId++}`,
+      dataId,
+      name,
+      accessType,
+      enabled: true,
+      verified: false
+    }
+    this.dataBreakpoints.push(bp)
+
+    // Sync to adapter if a session is active
+    const entry = this.getSessionEntry(sessionId)
+    if (entry) {
+      try {
+        const results = await entry.client.setDataBreakpoints(
+          this.dataBreakpoints
+            .filter(b => b.enabled)
+            .map(b => ({
+              dataId: b.dataId,
+              accessType: b.accessType,
+              condition: b.condition,
+              hitCondition: b.hitCondition
+            }))
+        )
+        // Update verified status from adapter response (matched by position)
+        results.forEach((r, i) => {
+          if (this.dataBreakpoints[i]) {
+            this.dataBreakpoints[i].verified = r.verified
+          }
+        })
+        bp.verified = results[this.dataBreakpoints.indexOf(bp)]?.verified ?? false
+      } catch {
+        // Adapter may not support data breakpoints; bp is stored but unverified
+      }
+    }
+
+    this.sendToRenderer('debug:dataBreakpointAdded', bp)
+    return bp
+  }
+
+  /**
+   * Remove a data breakpoint by id and sync the change to the adapter.
+   */
+  async removeDataBreakpoint(id: string, sessionId?: string): Promise<void> {
+    const index = this.dataBreakpoints.findIndex(b => b.id === id)
+    if (index === -1) return
+
+    this.dataBreakpoints.splice(index, 1)
+
+    const entry = this.getSessionEntry(sessionId)
+    if (entry) {
+      try {
+        await entry.client.setDataBreakpoints(
+          this.dataBreakpoints
+            .filter(b => b.enabled)
+            .map(b => ({
+              dataId: b.dataId,
+              accessType: b.accessType,
+              condition: b.condition,
+              hitCondition: b.hitCondition
+            }))
+        )
+      } catch {
+        // Adapter may not support data breakpoints
+      }
+    }
+
+    this.sendToRenderer('debug:dataBreakpointRemoved', id)
+  }
+
+  /**
+   * Get all current data breakpoints.
+   */
+  getDataBreakpoints(): DataBreakpoint[] {
+    return [...this.dataBreakpoints]
+  }
+
   // ============ Debug Console ============
 
   /**
@@ -852,7 +962,7 @@ export class DebugService extends EventEmitter {
 
     // Try to create transport via AdapterManager
     try {
-      const transport = await adapterManager.createTransport(adapterType, workspaceFolder)
+      const transport = await adapterManager.createTransport(adapterType, workspaceFolder, config as Record<string, unknown>)
       const client = new DAPClient(transport)
       await client.start()
       return { client }

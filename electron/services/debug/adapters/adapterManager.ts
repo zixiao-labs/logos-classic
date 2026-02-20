@@ -17,8 +17,34 @@ import {
   getAdaptersForLanguage
 } from './adapterRegistry'
 import type { AdapterType, AdapterInfo, AdapterResolvePath } from './adapterRegistry'
+import type { AdapterInstallInstructions } from '../types'
 
 const execFileAsync = promisify(execFile)
+
+/**
+ * Serialized debug adapter descriptor returned by the extension host.
+ * Mirrors what vscode.DebugAdapterExecutable / vscode.DebugAdapterServer serialize to.
+ */
+type ExtensionAdapterDescriptor =
+  | { type: 'executable'; command: string; args: string[]; options?: { env?: Record<string, string>; cwd?: string } }
+  | { type: 'server'; host: string; port: number }
+
+type ExtensionHostResolver = (
+  debugType: string,
+  config: Record<string, unknown>
+) => Promise<ExtensionAdapterDescriptor | null>
+
+/** Module-level resolver injected by main.ts after both services start. */
+let _extensionHostResolver: ExtensionHostResolver | null = null
+
+/**
+ * Wire in the extension host resolver so that AdapterManager can consult
+ * installed extensions before falling back to the built-in adapter registry.
+ * Call this once from main.ts after both debug and extension handlers are registered.
+ */
+export function setExtensionHostDescriptorResolver(resolver: ExtensionHostResolver): void {
+  _extensionHostResolver = resolver
+}
 
 /**
  * Result of resolving an adapter
@@ -79,10 +105,38 @@ export class AdapterManager {
   /**
    * Create a transport for the given adapter type
    */
-  async createTransport(type: AdapterType, workspaceFolder?: string): Promise<ITransport> {
-    // For Python, try venv Python first (workspace-specific, bypasses global cache).
-    // The probe result (path or null) is memoized per workspace to avoid spawning
-    // a subprocess on every session start.
+  async createTransport(type: AdapterType, workspaceFolder?: string, config?: Record<string, unknown>): Promise<ITransport> {
+    // 1. Ask installed extensions first — extensions may override built-in resolution
+    //    (e.g. ms-python.python provides debugpy, golang.go provides dlv, etc.)
+    if (_extensionHostResolver && config) {
+      try {
+        const descriptor = await _extensionHostResolver(type, config)
+        if (descriptor) {
+          if (descriptor.type === 'executable') {
+            const options: StdioTransportOptions = {
+              adapterPath: descriptor.command,
+              adapterArgs: descriptor.args,
+              cwd: descriptor.options?.cwd ?? workspaceFolder,
+              env: descriptor.options?.env
+            }
+            return new StdioTransport(options)
+          }
+          if (descriptor.type === 'server') {
+            const options: SocketTransportOptions = {
+              host: descriptor.host,
+              port: descriptor.port
+            }
+            return new SocketTransport(options)
+          }
+        }
+      } catch {
+        // Extension host unavailable or factory threw — fall through to built-in registry
+      }
+    }
+
+    // 2. For Python, try venv Python first (workspace-specific, bypasses global cache).
+    //    The probe result (path or null) is memoized per workspace to avoid spawning
+    //    a subprocess on every session start.
     if (type === 'python' && workspaceFolder) {
       let venvPython: string | null
       if (this.venvPythonCache.has(workspaceFolder)) {
@@ -290,6 +344,112 @@ export class AdapterManager {
     this.resolvedAdapters.clear()
     this.cachedAvailability.clear()
     this.venvPythonCache.clear()
+  }
+
+  /**
+   * Return human-readable install instructions for a missing adapter.
+   * Shown in the UI when a debug session cannot be started because the
+   * required tool is not installed.
+   */
+  getInstallInstructions(type: string): AdapterInstallInstructions {
+    const platform = process.platform
+    switch (type) {
+      case 'python':
+        return {
+          steps: [
+            '# Install debugpy via pip:',
+            'pip install debugpy',
+            '',
+            '# Or using pip3:',
+            'pip3 install debugpy'
+          ],
+          url: 'https://github.com/microsoft/debugpy'
+        }
+
+      case 'go':
+        return {
+          steps: [
+            '# Install Delve (dlv) via go:',
+            'go install github.com/go-delve/delve/cmd/dlv@latest',
+            '',
+            '# Ensure $GOPATH/bin is in your PATH, then verify:',
+            'dlv version'
+          ],
+          url: 'https://github.com/go-delve/delve'
+        }
+
+      case 'lldb':
+        if (platform === 'darwin') {
+          return {
+            steps: [
+              '# Install Xcode Command Line Tools (includes lldb-dap):',
+              'xcode-select --install',
+              '',
+              '# Or install the vadimcn.vscode-lldb extension:',
+              '# https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb'
+            ],
+            url: 'https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb'
+          }
+        }
+        return {
+          steps: [
+            '# Install LLDB on Ubuntu/Debian:',
+            'sudo apt-get install lldb',
+            '',
+            '# Install LLDB on Fedora/RHEL:',
+            'sudo dnf install lldb',
+            '',
+            '# Or install the vadimcn.vscode-lldb extension:',
+            '# https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb'
+          ],
+          url: 'https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb'
+        }
+
+      case 'cppdbg':
+        if (platform === 'darwin') {
+          return {
+            steps: [
+              '# On macOS, prefer the lldb adapter instead.',
+              '# For cppdbg (OpenDebugAD7), install the ms-vscode.cpptools extension from VS Code:',
+              '# https://marketplace.visualstudio.com/items?itemName=ms-vscode.cpptools',
+              '',
+              '# Or switch to the lldb adapter type which uses native macOS LLDB.'
+            ],
+            url: 'https://marketplace.visualstudio.com/items?itemName=ms-vscode.cpptools'
+          }
+        }
+        return {
+          steps: [
+            '# Install GDB on Ubuntu/Debian:',
+            'sudo apt-get install gdb',
+            '',
+            '# Install GDB on Fedora/RHEL:',
+            'sudo dnf install gdb',
+            '',
+            '# OpenDebugAD7 (cppdbg adapter) ships with the ms-vscode.cpptools extension:',
+            '# https://marketplace.visualstudio.com/items?itemName=ms-vscode.cpptools'
+          ],
+          url: 'https://marketplace.visualstudio.com/items?itemName=ms-vscode.cpptools'
+        }
+
+      case 'node':
+      case 'chrome':
+        return {
+          steps: [
+            '# Install the js-debug extension from VS Code marketplace:',
+            '# https://marketplace.visualstudio.com/items?itemName=ms-vscode.js-debug',
+            '',
+            '# Or install the nightly build:',
+            '# https://marketplace.visualstudio.com/items?itemName=ms-vscode.js-debug-nightly'
+          ],
+          url: 'https://marketplace.visualstudio.com/items?itemName=ms-vscode.js-debug'
+        }
+
+      default:
+        return {
+          steps: [`请安装 '${type}' 类型的调试适配器。`]
+        }
+    }
   }
 
   // ============ Private Methods ============
@@ -558,6 +718,9 @@ export class AdapterManager {
         return { binary: binaryPath, args: ['dap'] }
 
       case 'lldb':
+        // Both lldb-dap and lldb-vscode accept no extra arguments when used as a
+        // stdio-based DAP server. codelldb (from vadimcn.vscode-lldb) is handled
+        // via vscode-extension resolution and also accepts no extra args here.
         return { binary: binaryPath, args: [] }
 
       default:

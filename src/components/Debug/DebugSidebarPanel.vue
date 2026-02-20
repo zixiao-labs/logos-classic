@@ -245,6 +245,8 @@
     <LaunchConfigDialog ref="configDialogRef" />
     <!-- 帮助对话框 -->
     <DebugHelpDialog ref="helpDialogRef" />
+    <!-- 适配器安装提示对话框 -->
+    <AdapterInstallDialog />
   </div>
 </template>
 
@@ -259,6 +261,7 @@ import CallStackPanel from './CallStackPanel.vue'
 import BreakpointsPanel from './BreakpointsPanel.vue'
 import LaunchConfigDialog from './LaunchConfigDialog.vue'
 import DebugHelpDialog from './DebugHelpDialog.vue'
+import AdapterInstallDialog from './AdapterInstallDialog.vue'
 
 // 图标导入
 import '@mdui/icons/play-arrow.js'

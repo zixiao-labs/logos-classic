@@ -817,6 +817,35 @@ interface LaunchConfigFile {
 /** 调试适配器类型 */
 type AdapterType = 'node' | 'python' | 'cppdbg' | 'lldb' | 'go'
 
+/** 数据断点访问类型 */
+type DataBreakpointAccessType = 'read' | 'write' | 'readWrite'
+
+/** 数据断点信息查询结果 */
+interface DataBreakpointInfoResult {
+  dataId: string | null
+  description: string
+  accessTypes?: DataBreakpointAccessType[]
+  canPersist?: boolean
+}
+
+/** 数据断点 (Watchpoint) */
+interface DataBreakpoint {
+  id: string
+  dataId: string
+  name: string
+  accessType?: DataBreakpointAccessType
+  condition?: string
+  hitCondition?: string
+  enabled: boolean
+  verified: boolean
+}
+
+/** 适配器安装指引 */
+interface AdapterInstallInstructions {
+  steps: string[]
+  url?: string
+}
+
 /** 调试适配器信息 */
 interface AdapterInfo {
   type: AdapterType
@@ -2271,6 +2300,38 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getActiveFile: (): Promise<{ success: boolean; data?: string | null }> =>
       ipcRenderer.invoke('debug:getActiveFile'),
 
+    // 数据断点 (Watchpoints)
+    getDataBreakpointInfo: (
+      variablesReference: number,
+      name: string,
+      frameId?: number,
+      sessionId?: string
+    ): Promise<{ success: boolean; data?: DataBreakpointInfoResult; error?: string }> =>
+      ipcRenderer.invoke('debug:getDataBreakpointInfo', variablesReference, name, frameId, sessionId),
+
+    addDataBreakpoint: (
+      dataId: string,
+      name: string,
+      accessType?: DataBreakpointAccessType,
+      sessionId?: string
+    ): Promise<{ success: boolean; data?: DataBreakpoint; error?: string }> =>
+      ipcRenderer.invoke('debug:addDataBreakpoint', dataId, name, accessType, sessionId),
+
+    removeDataBreakpoint: (
+      id: string,
+      sessionId?: string
+    ): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('debug:removeDataBreakpoint', id, sessionId),
+
+    getDataBreakpoints: (): Promise<{ success: boolean; data?: DataBreakpoint[] }> =>
+      ipcRenderer.invoke('debug:getDataBreakpoints'),
+
+    // 适配器安装指引
+    getInstallInstructions: (
+      type: string
+    ): Promise<{ success: boolean; data?: AdapterInstallInstructions; error?: string }> =>
+      ipcRenderer.invoke('debug:getInstallInstructions', type),
+
     // 事件监听
     onSessionCreated: (callback: (session: DebugSession) => void) => {
       const handler = (_: Electron.IpcRendererEvent, session: DebugSession) => callback(session)
@@ -3620,6 +3681,15 @@ declare global {
         // 活动文件管理
         setActiveFile: (filePath: string | null) => Promise<{ success: boolean }>
         getActiveFile: () => Promise<{ success: boolean; data?: string | null }>
+
+        // 数据断点 (Watchpoints)
+        getDataBreakpointInfo: (variablesReference: number, name: string, frameId?: number, sessionId?: string) => Promise<{ success: boolean; data?: DataBreakpointInfoResult; error?: string }>
+        addDataBreakpoint: (dataId: string, name: string, accessType?: DataBreakpointAccessType, sessionId?: string) => Promise<{ success: boolean; data?: DataBreakpoint; error?: string }>
+        removeDataBreakpoint: (id: string, sessionId?: string) => Promise<{ success: boolean; error?: string }>
+        getDataBreakpoints: () => Promise<{ success: boolean; data?: DataBreakpoint[] }>
+
+        // 适配器安装指引
+        getInstallInstructions: (type: string) => Promise<{ success: boolean; data?: AdapterInstallInstructions; error?: string }>
 
         // 适配器管理
         getAvailableAdapters: () => Promise<{ success: boolean; data?: AdapterInfo[]; error?: string }>

@@ -207,13 +207,14 @@ export const BUILTIN_ADAPTERS: AdapterDefinition[] = [
     }
   },
 
-  // C/C++ with LLDB (macOS)
+  // C/C++ with LLDB (macOS preferred; also works on Linux with codelldb)
   {
     type: 'lldb',
     displayName: 'C/C++ (LLDB)',
     languages: ['c', 'cpp', 'c++', 'h', 'hpp', 'swift'],
     description: 'Debug C/C++ applications using LLDB (preferred on macOS)',
     resolvePaths: [
+      // codelldb extension (vadimcn.vscode-lldb) — cross-platform, preferred when available
       {
         type: 'vscode-extension',
         extensionId: 'vadimcn.vscode-lldb',
@@ -223,6 +224,16 @@ export const BUILTIN_ADAPTERS: AdapterDefinition[] = [
           linux: { relativePath: 'adapter/codelldb' }
         }
       },
+      // lldb-dap: ships with Xcode Command Line Tools on macOS 14+ (replaces lldb-vscode)
+      {
+        type: 'system-path',
+        command: 'lldb-dap',
+        platform: {
+          darwin: { command: 'lldb-dap' },
+          linux: { command: 'lldb-dap' }
+        }
+      },
+      // lldb-vscode: legacy name, still present on older Xcode / some Linux distros
       {
         type: 'system-path',
         command: 'lldb-vscode',
@@ -237,23 +248,27 @@ export const BUILTIN_ADAPTERS: AdapterDefinition[] = [
       request: 'launch',
       name: 'Launch with LLDB',
       program: '${workspaceFolder}/a.out',
+      args: [],
       cwd: '${workspaceFolder}',
-      args: []
+      stopOnEntry: false,
+      // initCommands run before the inferior is created
+      initCommands: [],
+      // preRunCommands run right before launch
+      preRunCommands: []
     }
   },
 
-  // Go with Delve
+  // Go with Delve (dlv-dap mode)
   {
     type: 'go',
     displayName: 'Go',
     languages: ['go'],
-    description: 'Debug Go applications using Delve',
+    description: 'Debug Go applications using Delve (dlv dap mode)',
     resolvePaths: [
-      {
-        type: 'vscode-extension',
-        extensionId: 'golang.go',
-        relativePath: 'dist/debugAdapter.js'
-      },
+      // NOTE: The golang.go VS Code extension (>= v0.40) does NOT ship a standalone
+      // debug adapter binary — it orchestrates `dlv dap` internally and only works
+      // inside VS Code's extension host. Logos talks to `dlv dap` directly.
+      // System dlv binary: `dlv dap` starts a DAP server on stdio (no --listen).
       {
         type: 'system-path',
         command: 'dlv',
@@ -268,7 +283,10 @@ export const BUILTIN_ADAPTERS: AdapterDefinition[] = [
       name: 'Launch Go',
       mode: 'auto',
       program: '${workspaceFolder}',
-      cwd: '${workspaceFolder}'
+      cwd: '${workspaceFolder}',
+      args: [],
+      env: {},
+      buildFlags: ''
     }
   }
 ]
