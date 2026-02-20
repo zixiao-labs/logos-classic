@@ -45,7 +45,7 @@
     "electron-log": "^5.4.3",
     "electron-updater": "^6.7.3",
     "mdui": "^2.0.0",
-    "minimatch": "^9.0.5",
+    "minimatch": "^10.2.1",
     "minimist": "^1.2.8",
     "monaco-editor": "^0.47.0",
     "monaco-languageclient": "^8.8.3",
