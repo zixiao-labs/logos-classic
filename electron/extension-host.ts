@@ -6,7 +6,7 @@
  */
 
 import path from 'path'
-import { existsSync, readFileSync, createWriteStream } from 'fs'
+import { readFileSync, createWriteStream } from 'fs'
 import v8 from 'v8'
 import Module from 'module'
 import { ExtensionHost } from './extension-host/loader'
@@ -39,7 +39,8 @@ import {
   __internalResolveWebviewView,
   __internalWebviewPostMessage,
   __internalWebviewDispose,
-  __internalExecuteCommand
+  __internalExecuteCommand,
+  __internalCreateDebugAdapterDescriptor
 } from './extension-host/vscode-api-stub'
 
 function log(message: string, ...args: any[]): void {
@@ -264,72 +265,14 @@ function shouldDropWebviewMessage(handle: string): boolean {
   return false
 }
 
-const VENDOR_ENTRY_TS = 'src/vs/workbench/api/node/extensionHostProcess.ts'
-const VENDOR_ENTRY_JS = 'out/vs/workbench/api/node/extensionHostProcess.js'
-const FALLBACK_ENV = 'LOGOS_EXT_HOST_STUB'
-
-const candidateRoots = [
-  process.env.LOGOS_VSCODE_ROOT,
-  path.resolve(process.cwd(), 'vendor', 'vscode'),
-  path.resolve(process.cwd(), '..', 'vscode')
-].filter((value): value is string => Boolean(value))
-
-const vendorEntry = findVendorEntry(candidateRoots)
-const vendorLoaded = process.env[FALLBACK_ENV] ? false : loadVendorEntry(vendorEntry)
-
-if (vendorLoaded) {
-  sendEvent({ type: 'ready', pid: process.pid, mode: 'vscode' })
-} else {
-  startStub()
-}
-
-function findVendorEntry(roots: string[]): string | null {
-  for (const root of roots) {
-    const jsEntry = path.join(root, VENDOR_ENTRY_JS)
-    if (existsSync(jsEntry)) {
-      return jsEntry
-    }
-    const tsEntry = path.join(root, VENDOR_ENTRY_TS)
-    if (existsSync(tsEntry)) {
-      return tsEntry
-    }
-  }
-  return null
-}
-
-function loadVendorEntry(entry: string | null): boolean {
-  if (!entry) {
-    return false
-  }
-
-  if (entry.endsWith('.ts')) {
-    if (!safeRequire('ts-node/register/transpile-only')) {
-      console.error('[extension-host] ts-node/register/transpile-only not available; cannot load TS entry.')
-      return false
-    }
-  }
-
-  if (!safeRequire(entry)) {
-    console.error('[extension-host] Failed to load VS Code extension host entry:', entry)
-    return false
-  }
-
-  return true
-}
-
-function safeRequire(modulePath: string): boolean {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    require(modulePath)
-    return true
-  } catch (error) {
-    console.error('[extension-host] require failed:', modulePath, error)
-    return false
-  }
-}
+// Always use the Logos stub implementation.
+// The VS Code vendor tree approach (loading real VS Code source from vendor/vscode)
+// has been abandoned — it requires checking out and building VS Code, which makes
+// CI unnecessarily complex. The Logos stub covers all required extension APIs.
+startStub()
 
 // ============================================================================
-// Legacy stub (kept as fallback until VS Code vendor tree is fully wired)
+// Logos Stub Implementation
 // ============================================================================
 
 /**
@@ -367,6 +310,7 @@ type HostMessage =
   | { type: 'webviewPostMessage'; requestId: string; payload: { handle: string; message: unknown } }
   | { type: 'webviewDispose'; requestId: string; payload: { handle: string } }
   | { type: 'executeCommand'; requestId: string; payload: { command: string; args?: unknown[] } }
+  | { type: 'createDebugAdapterDescriptor'; requestId: string; payload: { debugType: string; session: { id: string; type: string; name: string; configuration: Record<string, unknown> } } }
   | { type: 'uiResponse'; requestId: string; ok: boolean; result?: unknown; error?: string }
 
 /**
@@ -768,6 +712,15 @@ function startStub(): void {
 
       case 'executeCommand':
         void handleRequest(typedMessage.requestId, async () => await __internalExecuteCommand(typedMessage.payload))
+        break
+
+      case 'createDebugAdapterDescriptor':
+        void handleRequest(typedMessage.requestId, async () =>
+          await __internalCreateDebugAdapterDescriptor(
+            typedMessage.payload.debugType,
+            typedMessage.payload.session
+          )
+        )
         break
 
       default:

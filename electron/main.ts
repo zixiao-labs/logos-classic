@@ -15,8 +15,9 @@ import { registerUpdateHandlers } from './services/updateService'
 import { registerLanguageDaemonHandlers, cleanupLanguageDaemon } from './services/languageDaemonHandlers'
 import { registerLSPHandlers, getLSPServerManager } from './services/lspServerManager'
 import { registerMemoryMonitorHandlers } from './services/memoryMonitorService'
-import { registerExtensionHandlers, cleanupExtensionHost } from './services/extensionService'
+import { registerExtensionHandlers, cleanupExtensionHost, createDebugAdapterDescriptorFromExtension } from './services/extensionService'
 import { registerWasmExtensionHandlers, cleanupWasmExtensions } from './services/wasmExtensionService'
+import { setExtensionHostDescriptorResolver } from './services/debug/adapters/adapterManager'
 
 // 环境变量
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
@@ -245,6 +246,10 @@ function registerAllHandlers() {
 
   // ============ 扩展系统 ============
   registerExtensionHandlers(getMainWindow)
+
+  // Wire extension host into debug adapter resolution so that installed
+  // VS Code extensions can provide their own DebugAdapterDescriptorFactory.
+  setExtensionHostDescriptorResolver(createDebugAdapterDescriptorFromExtension)
 
   // ============ WASM 扩展系统 ============
   registerWasmExtensionHandlers(getMainWindow)

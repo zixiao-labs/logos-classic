@@ -525,6 +525,46 @@ async function setWorkspaceRoot(rootPath: string | null): Promise<void> {
   hostProcess?.send?.({ type: 'setWorkspaceRoot', root: rootPath })
 }
 
+type ExtensionAdapterDescriptor =
+  | { type: 'executable'; command: string; args: string[]; options?: { env?: Record<string, string>; cwd?: string } }
+  | { type: 'server'; host: string; port: number }
+
+/**
+ * Ask the extension host if any loaded extension has registered a
+ * DebugAdapterDescriptorFactory for the given debug type.
+ *
+ * Returns the serialized descriptor, or null if:
+ * - no factory was registered for this type
+ * - the extension host is not running
+ * - an error occurred (all errors are swallowed; caller falls back to the
+ *   built-in adapter registry)
+ */
+export async function createDebugAdapterDescriptorFromExtension(
+  debugType: string,
+  config: Record<string, unknown>
+): Promise<ExtensionAdapterDescriptor | null> {
+  if (!hostProcess || hostState.status !== 'running') {
+    return null
+  }
+  try {
+    const result = await requestHost<ExtensionAdapterDescriptor | null>({
+      type: 'createDebugAdapterDescriptor',
+      payload: {
+        debugType,
+        session: {
+          id: `${debugType}-${Date.now()}`,
+          type: debugType,
+          name: String(config.name ?? debugType),
+          configuration: config
+        }
+      }
+    })
+    return result ?? null
+  } catch {
+    return null
+  }
+}
+
 export async function startExtensionHost(): Promise<ExtensionHostState> {
   if (hostProcess) {
     return hostState
