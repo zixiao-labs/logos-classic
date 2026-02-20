@@ -15,6 +15,8 @@ import type {
   Variable,
   Thread,
   EvaluateResult,
+  DataBreakpointAccessType,
+  DataBreakpointInfoResult,
   DebugEvents
 } from './types'
 
@@ -546,5 +548,56 @@ export class DAPClient extends EventEmitter {
       return response.body?.instructions ?? []
     }
     return []
+  }
+
+  /**
+   * Query DAP for watchpoint metadata for a variable.
+   * Returns a dataId string when the adapter supports data breakpoints and
+   * the variable is eligible; returns null dataId otherwise.
+   */
+  async dataBreakpointInfo(
+    variablesReference: number,
+    name: string,
+    frameId?: number
+  ): Promise<DataBreakpointInfoResult> {
+    if (!this._capabilities?.supportsDataBreakpoints) {
+      return { dataId: null, description: '该调试适配器不支持数据断点' }
+    }
+    try {
+      const response = await this.sendRequest<DebugProtocol.DataBreakpointInfoResponse>(
+        'dataBreakpointInfo',
+        { variablesReference, name, frameId }
+      )
+      return {
+        dataId: response.body.dataId,
+        description: response.body.description,
+        accessTypes: response.body.accessTypes as DataBreakpointAccessType[] | undefined,
+        canPersist: response.body.canPersist
+      }
+    } catch {
+      return { dataId: null, description: '获取数据断点信息失败' }
+    }
+  }
+
+  /**
+   * Replace the full set of active data breakpoints (watchpoints) in the adapter.
+   * Per DAP spec, each call replaces ALL previously set data breakpoints.
+   */
+  async setDataBreakpoints(
+    breakpoints: Array<{
+      dataId: string
+      accessType?: DataBreakpointAccessType
+      condition?: string
+      hitCondition?: string
+    }>
+  ): Promise<Breakpoint[]> {
+    if (!this._capabilities?.supportsDataBreakpoints) {
+      throw new Error('该调试适配器不支持数据断点')
+    }
+    const response = await this.sendRequest<DebugProtocol.SetDataBreakpointsResponse>(
+      'setDataBreakpoints',
+      { breakpoints }
+    )
+    return response.body.breakpoints
   }
 }

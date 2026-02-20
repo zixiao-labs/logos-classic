@@ -1,6 +1,10 @@
 <template>
   <div class="variable-item" :style="{ paddingLeft: `${depth * 16 + 8}px` }">
-    <div class="variable-row" @click="handleClick">
+    <div
+      class="variable-row"
+      @click="handleClick"
+      @contextmenu.prevent="openContextMenu"
+    >
       <!-- 展开/折叠图标 -->
       <span class="expand-icon" v-if="hasChildren">
         <mdui-icon-keyboard-arrow-down v-if="expanded"></mdui-icon-keyboard-arrow-down>
@@ -45,11 +49,44 @@
       />
     </div>
   </div>
+
+  <!-- 右键上下文菜单 (Teleport to body to avoid overflow clipping) -->
+  <Teleport to="body">
+    <div
+      v-if="contextMenuVisible"
+      class="var-context-menu"
+      :style="{ left: `${contextMenuX}px`, top: `${contextMenuY}px` }"
+      @click.stop
+    >
+      <div class="menu-item" @click="contextAddWatch">
+        <span class="menu-icon">👁</span>
+        添加到监视
+      </div>
+
+      <template v-if="isPaused && supportsDataBreakpoints">
+        <div class="menu-separator"></div>
+        <div class="menu-label">添加数据断点 (Watchpoint)</div>
+        <div class="menu-item" :class="{ disabled: watchpointLoading }" @click="addWatchpoint('read')">
+          <span class="menu-icon">📖</span>
+          {{ watchpointLoading ? '检查中…' : '读取时中断' }}
+        </div>
+        <div class="menu-item" :class="{ disabled: watchpointLoading }" @click="addWatchpoint('write')">
+          <span class="menu-icon">✏️</span>
+          {{ watchpointLoading ? '检查中…' : '写入时中断' }}
+        </div>
+        <div class="menu-item" :class="{ disabled: watchpointLoading }" @click="addWatchpoint('readWrite')">
+          <span class="menu-icon">🔄</span>
+          {{ watchpointLoading ? '检查中…' : '读写时中断' }}
+        </div>
+        <div v-if="watchpointError" class="menu-error">{{ watchpointError }}</div>
+      </template>
+    </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import { useDebugStore, type DebugVariable } from '@/stores/debug'
+import { ref, computed, onUnmounted } from 'vue'
+import { useDebugStore, type DebugVariable, type DataBreakpointAccessType } from '@/stores/debug'
 
 const props = defineProps<{
   variable: DebugVariable
@@ -67,6 +104,95 @@ const expanded = ref(false)
 const editing = ref(false)
 const editValue = ref('')
 const editSuccess = ref(false)
+
+// ============ Context Menu State ============
+
+const contextMenuVisible = ref(false)
+const contextMenuX = ref(0)
+const contextMenuY = ref(0)
+const watchpointLoading = ref(false)
+const watchpointError = ref<string | null>(null)
+
+const isPaused = computed(() => debugStore.isPaused)
+
+const supportsDataBreakpoints = computed(() =>
+  debugStore.activeSession?.capabilities?.supportsDataBreakpoints === true
+)
+
+function openContextMenu(event: MouseEvent) {
+  watchpointError.value = null
+
+  // Position the menu near the cursor, but keep it within the viewport
+  const menuWidth = 220
+  const menuHeight = isPaused.value && supportsDataBreakpoints.value ? 190 : 60
+  const x = Math.min(event.clientX, window.innerWidth - menuWidth - 8)
+  const y = Math.min(event.clientY, window.innerHeight - menuHeight - 8)
+
+  contextMenuX.value = x
+  contextMenuY.value = y
+  contextMenuVisible.value = true
+
+  // Close on next click anywhere outside
+  const closeHandler = () => {
+    contextMenuVisible.value = false
+    document.removeEventListener('click', closeHandler, true)
+    document.removeEventListener('contextmenu', closeHandler, true)
+  }
+  // Use capture so we intercept before any other handler
+  document.addEventListener('click', closeHandler, true)
+  document.addEventListener('contextmenu', closeHandler, true)
+}
+
+function contextAddWatch() {
+  contextMenuVisible.value = false
+  const expression = (props.variable as DebugVariable & { evaluateName?: string }).evaluateName || props.variable.name
+  const api = window.electronAPI?.debug
+  if (api) {
+    api.addWatch(expression)
+  }
+}
+
+async function addWatchpoint(accessType: DataBreakpointAccessType) {
+  if (watchpointLoading.value) return
+  contextMenuVisible.value = false
+  watchpointError.value = null
+  watchpointLoading.value = true
+
+  try {
+    const info = await debugStore.getDataBreakpointInfo(
+      props.parentVariablesRef,
+      props.variable.name,
+      debugStore.currentFrameId ?? undefined
+    )
+
+    if (!info || info.dataId === null) {
+      // Re-open menu to show error
+      watchpointError.value = info?.description || '该变量不支持数据断点'
+      contextMenuVisible.value = true
+      return
+    }
+
+    // Check if the requested access type is supported
+    if (info.accessTypes && info.accessTypes.length > 0 && !info.accessTypes.includes(accessType)) {
+      watchpointError.value = `不支持 '${accessType}' 访问类型。支持: ${info.accessTypes.join(', ')}`
+      contextMenuVisible.value = true
+      return
+    }
+
+    await debugStore.addDataBreakpoint(info.dataId, props.variable.name, accessType)
+  } catch (err) {
+    watchpointError.value = (err as Error).message || '添加数据断点失败'
+    contextMenuVisible.value = true
+  } finally {
+    watchpointLoading.value = false
+  }
+}
+
+onUnmounted(() => {
+  contextMenuVisible.value = false
+})
+
+// ============ Edit ============
 
 function startEditing() {
   // Only allow editing leaf/primitive values (no children to expand)
@@ -99,6 +225,8 @@ async function confirmEdit() {
 function cancelEdit() {
   editing.value = false
 }
+
+// ============ Tree ============
 
 const hasChildren = computed(() => {
   return props.variable.variablesReference > 0
@@ -250,5 +378,66 @@ function handleClick() {
 .children {
   border-left: 1px solid var(--mdui-color-outline-variant);
   margin-left: 12px;
+}
+
+/* Context menu — rendered outside the component via Teleport */
+.var-context-menu {
+  position: fixed;
+  z-index: 9999;
+  min-width: 200px;
+  background: rgb(var(--mdui-color-surface-container-high));
+  border: 1px solid var(--mdui-color-outline-variant);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  padding: 4px 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  color: var(--mdui-color-on-surface);
+  cursor: pointer;
+  user-select: none;
+}
+
+.menu-item:hover:not(.disabled) {
+  background: var(--mdui-color-surface-container-highest);
+}
+
+.menu-item.disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.menu-icon {
+  font-size: 14px;
+  width: 18px;
+  text-align: center;
+}
+
+.menu-separator {
+  height: 1px;
+  background: var(--mdui-color-outline-variant);
+  margin: 4px 0;
+}
+
+.menu-label {
+  padding: 4px 16px 2px;
+  font-size: 11px;
+  color: var(--mdui-color-outline);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.menu-error {
+  padding: 4px 16px;
+  font-size: 11px;
+  color: var(--mdui-color-error);
+  word-break: break-word;
+  max-width: 200px;
 }
 </style>

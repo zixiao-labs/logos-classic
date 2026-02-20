@@ -187,21 +187,26 @@ export class ConfigurationManager {
           name: 'Launch Go',
           mode: 'auto',
           program: '${workspaceFolder}',
-          cwd: workspaceFolder
+          cwd: workspaceFolder,
+          args: [],
+          env: {},
+          buildFlags: ''
         }
         break
       case 'cppdbg':
         config = {
           type: 'cppdbg',
           request: 'launch',
-          name: 'Launch C/C++ (GDB/LLDB)',
+          name: process.platform === 'darwin' ? 'Launch C/C++ (GDB via cppdbg)' : 'Launch C/C++ (GDB)',
           program: '${workspaceFolder}/a.out',
           args: [],
           stopOnEntry: false,
           cwd: workspaceFolder,
-          MIMode: process.platform === 'darwin' ? 'lldb' : 'gdb',
+          externalConsole: false,
+          MIMode: 'gdb',
           setupCommands: [
-            { description: 'Enable pretty-printing for gdb', text: '-enable-pretty-printing', ignoreFailures: true }
+            { description: 'Enable pretty-printing for gdb', text: '-enable-pretty-printing', ignoreFailures: true },
+            { description: 'Set Disassembly Flavor to Intel', text: '-gdb-set disassembly-flavor intel', ignoreFailures: true }
           ]
         }
         break
@@ -212,8 +217,10 @@ export class ConfigurationManager {
           name: 'Launch C/C++ (LLDB)',
           program: '${workspaceFolder}/a.out',
           args: [],
-          cwd: workspaceFolder,
-          stopOnEntry: false
+          cwd: '${workspaceFolder}',
+          stopOnEntry: false,
+          initCommands: [],
+          preRunCommands: []
         }
         break
       default:
@@ -478,16 +485,45 @@ export class ConfigurationManager {
             name: 'Launch Package',
             mode: 'auto',
             program: '${workspaceFolder}',
-            cwd: workspaceFolder
+            cwd: workspaceFolder,
+            args: [],
+            env: {},
+            buildFlags: ''
           })
 
           configs.push({
             type: 'go',
             request: 'launch',
-            name: 'Test Package',
+            name: 'Debug Test Package',
             mode: 'test',
             program: '${workspaceFolder}',
-            cwd: workspaceFolder
+            cwd: workspaceFolder,
+            args: [],
+            // Use testFlags to pass -run filters: e.g. ["-run", "TestMyFunc"]
+            testFlags: ['-v'],
+            buildFlags: ''
+          })
+
+          configs.push({
+            type: 'go',
+            request: 'launch',
+            name: 'Debug Test Function',
+            mode: 'test',
+            program: '${workspaceFolder}',
+            cwd: workspaceFolder,
+            args: [],
+            // Replace TestFunctionName with the actual function to target
+            testFlags: ['-v', '-run', 'TestFunctionName'],
+            buildFlags: ''
+          })
+
+          // Attach to a running dlv dap process (remote debugging)
+          configs.push({
+            type: 'go',
+            request: 'attach',
+            name: 'Attach to Process (dlv)',
+            mode: 'local',
+            processId: 0
           })
         } catch {
           configs.push(this.getDefaultLaunchConfig('go', workspaceFolder).config)
@@ -497,8 +533,16 @@ export class ConfigurationManager {
 
       case 'cppdbg':
       case 'lldb': {
-        const miMode: 'gdb' | 'lldb' = process.platform === 'darwin' ? 'lldb' : 'gdb'
-        const useType = type === 'lldb' ? 'lldb' : 'cppdbg'
+        // The caller determines the type (detectDebuggers in adapterManager picks
+        // 'lldb' on macOS and 'cppdbg' on Linux). We honour whatever type was passed.
+        const useType = type as 'lldb' | 'cppdbg'
+        const miMode: 'gdb' | 'lldb' = useType === 'lldb' ? 'lldb' : 'gdb'
+
+        // Shared cppdbg setup commands (pretty-printing + Intel disassembly flavour)
+        const gdbSetupCommands = [
+          { description: 'Enable pretty-printing for gdb', text: '-enable-pretty-printing', ignoreFailures: true },
+          { description: 'Set Disassembly Flavor to Intel', text: '-gdb-set disassembly-flavor intel', ignoreFailures: true }
+        ]
 
         // Detect CMake
         try {
@@ -509,17 +553,28 @@ export class ConfigurationManager {
           configs.push({
             type: useType,
             request: 'launch',
-            name: `Launch CMake (${projectName})`,
-            program: `\${workspaceFolder}/build/${projectName}`,
+            name: `Launch CMake Debug (${projectName})`,
+            program: `\${workspaceFolder}/build/Debug/${projectName}`,
             args: [],
             stopOnEntry: false,
             cwd: workspaceFolder,
-            ...(useType === 'cppdbg' ? {
-              MIMode: miMode,
-              setupCommands: [
-                { description: 'Enable pretty-printing for gdb', text: '-enable-pretty-printing', ignoreFailures: true }
-              ]
-            } : {})
+            externalConsole: false,
+            preLaunchTask: 'cmake-build-debug',
+            ...(useType === 'cppdbg' ? { MIMode: miMode, setupCommands: gdbSetupCommands } : { initCommands: [], preRunCommands: [] })
+          })
+
+          // Release build variant
+          configs.push({
+            type: useType,
+            request: 'launch',
+            name: `Launch CMake Release (${projectName})`,
+            program: `\${workspaceFolder}/build/Release/${projectName}`,
+            args: [],
+            stopOnEntry: false,
+            cwd: workspaceFolder,
+            externalConsole: false,
+            preLaunchTask: 'cmake-build-release',
+            ...(useType === 'cppdbg' ? { MIMode: miMode, setupCommands: gdbSetupCommands } : { initCommands: [], preRunCommands: [] })
           })
         } catch { /* no CMake */ }
 
@@ -535,12 +590,9 @@ export class ConfigurationManager {
               args: [],
               stopOnEntry: false,
               cwd: workspaceFolder,
-              ...(useType === 'cppdbg' ? {
-                MIMode: miMode,
-                setupCommands: [
-                  { description: 'Enable pretty-printing for gdb', text: '-enable-pretty-printing', ignoreFailures: true }
-                ]
-              } : {})
+              externalConsole: false,
+              preLaunchTask: 'make',
+              ...(useType === 'cppdbg' ? { MIMode: miMode, setupCommands: gdbSetupCommands } : { initCommands: [], preRunCommands: [] })
             })
           }
         } catch { /* no Makefile */ }
@@ -548,6 +600,16 @@ export class ConfigurationManager {
         if (configs.length === 0) {
           configs.push(this.getDefaultLaunchConfig(useType, workspaceFolder).config)
         }
+
+        // Attach to process config (works for both GDB and LLDB)
+        configs.push({
+          type: useType,
+          request: 'attach',
+          name: 'Attach to Process',
+          // Replace 0 with the target process ID (or use debug:getProcessId)
+          processId: 0,
+          ...(useType === 'cppdbg' ? { MIMode: miMode, setupCommands: gdbSetupCommands } : {})
+        })
         break
       }
     }

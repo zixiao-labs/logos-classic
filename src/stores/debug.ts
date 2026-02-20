@@ -20,7 +20,10 @@ import type {
   DebugConsoleMessage,
   DebugSessionInfo,
   ExceptionFilterState,
-  Source
+  Source,
+  DataBreakpoint,
+  DataBreakpointAccessType,
+  DataBreakpointInfoResult
 } from '@shared/debug/types'
 
 // Re-export shared types for consumers that import from this module
@@ -39,7 +42,10 @@ export type {
   DebugConsoleMessage,
   DebugSessionInfo,
   ExceptionFilterState,
-  Source
+  Source,
+  DataBreakpoint,
+  DataBreakpointAccessType,
+  DataBreakpointInfoResult
 }
 
 // Backward-compatible aliases for renamed types
@@ -76,6 +82,10 @@ export interface DebugState {
   // 断点
   breakpoints: Map<string, BreakpointInfo[]>  // filePath -> breakpoints
   functionBreakpoints: FunctionBreakpoint[]
+  dataBreakpoints: DataBreakpoint[]
+
+  // 适配器安装提示
+  adapterInstallPrompt: { type: string; instructions: { steps: string[]; url?: string } } | null
 
   // 线程
   activeThreads: Thread[]
@@ -117,6 +127,8 @@ export const useDebugStore = defineStore('debug', {
     autoDetectionDone: false,
     breakpoints: new Map(),
     functionBreakpoints: [],
+    dataBreakpoints: [],
+    adapterInstallPrompt: null,
     activeThreads: [],
     threadStackFrames: new Map(),
     currentThreadId: null,
@@ -716,6 +728,72 @@ export const useDebugStore = defineStore('debug', {
       }
     },
 
+    // ============ 数据断点 (Watchpoints) ============
+
+    /**
+     * Query the active adapter for watchpoint info on a variable.
+     * Must be called while the session is paused (variablesReference is only
+     * valid during a stopped state).
+     */
+    async getDataBreakpointInfo(
+      variablesReference: number,
+      name: string,
+      frameId?: number
+    ) {
+      const api = window.electronAPI?.debug
+      if (!api) return null
+
+      const result = await api.getDataBreakpointInfo(
+        variablesReference,
+        name,
+        frameId,
+        this.activeSessionId || undefined
+      )
+      if (result.success) return result.data ?? null
+      return null
+    },
+
+    /**
+     * Add a data breakpoint (watchpoint) for a variable and sync to the adapter.
+     */
+    async addDataBreakpoint(
+      dataId: string,
+      name: string,
+      accessType?: DataBreakpointAccessType
+    ) {
+      const api = window.electronAPI?.debug
+      if (!api) return
+
+      const result = await api.addDataBreakpoint(
+        dataId,
+        name,
+        accessType,
+        this.activeSessionId || undefined
+      )
+      if (result.success && result.data) {
+        this.dataBreakpoints.push(result.data)
+      }
+    },
+
+    /**
+     * Remove a data breakpoint by its Logos-internal id.
+     */
+    async removeDataBreakpoint(id: string) {
+      const api = window.electronAPI?.debug
+      if (!api) return
+
+      await api.removeDataBreakpoint(id, this.activeSessionId || undefined)
+      const index = this.dataBreakpoints.findIndex(b => b.id === id)
+      if (index !== -1) {
+        this.dataBreakpoints.splice(index, 1)
+      }
+    },
+
+    /** Dismiss the adapter install prompt */
+    dismissInstallPrompt() {
+      this.adapterInstallPrompt = null
+    },
+
     // ============ 异常断点过滤器 ============
 
     /** 从 DAP capabilities 初始化异常过滤器 */
@@ -927,7 +1005,24 @@ export const useDebugStore = defineStore('debug', {
         return result.data
       }
 
-      throw new Error(result.error || 'Failed to start debug session')
+      // Check if this is an adapter-not-found error and show install instructions
+      const errorMsg = result.error || 'Failed to start debug session'
+      const isAdapterMissing = /not found|not installed|no such file|cannot find|ENOENT/i.test(errorMsg)
+      if (isAdapterMissing) {
+        try {
+          const instrResult = await api.getInstallInstructions(config.type)
+          if (instrResult.success && instrResult.data) {
+            this.adapterInstallPrompt = {
+              type: config.type,
+              instructions: instrResult.data
+            }
+          }
+        } catch {
+          // Ignore; just throw the original error below
+        }
+      }
+
+      throw new Error(errorMsg)
     },
 
     /** 停止调试 */

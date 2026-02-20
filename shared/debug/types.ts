@@ -290,6 +290,49 @@ export interface DebugIpcResult<T = void> {
   error?: string
 }
 
+// ============================================================
+// Data Breakpoint (Watchpoint) Types
+// ============================================================
+
+/** DAP data breakpoint access types */
+export type DataBreakpointAccessType = 'read' | 'write' | 'readWrite'
+
+/** Result of a dataBreakpointInfo DAP request */
+export interface DataBreakpointInfoResult {
+  /** Opaque ID used to set the actual data breakpoint. Null when not available. */
+  dataId: string | null
+  /** Human-readable description shown in the UI */
+  description: string
+  /** Which access types are supported for this variable */
+  accessTypes?: DataBreakpointAccessType[]
+  /** Whether this breakpoint can survive across debug sessions */
+  canPersist?: boolean
+}
+
+/** An active data breakpoint (watchpoint) in the service */
+export interface DataBreakpoint {
+  /** Logos-internal ID */
+  id: string
+  /** Opaque DAP dataId returned by dataBreakpointInfo */
+  dataId: string
+  /** Display name (variable name) */
+  name: string
+  accessType?: DataBreakpointAccessType
+  condition?: string
+  hitCondition?: string
+  enabled: boolean
+  /** Verified by the adapter */
+  verified: boolean
+}
+
+/** Adapter install instructions */
+export interface AdapterInstallInstructions {
+  /** Step-by-step install commands */
+  steps: string[]
+  /** Optional documentation URL */
+  url?: string
+}
+
 /** Stopped event data payload */
 export interface StoppedEventData {
   sessionId: string

@@ -34,7 +34,11 @@ export type {
   ExceptionFilterState,
   DebugIpcResult,
   StoppedEventData,
-  ContinuedEventData
+  ContinuedEventData,
+  DataBreakpointAccessType,
+  DataBreakpointInfoResult,
+  DataBreakpoint,
+  AdapterInstallInstructions
 } from '@shared/debug/types'
 
 import type { DebugSessionInfo } from '@shared/debug/types'
