@@ -358,18 +358,27 @@ function startStub(): void {
   log('IPC_MAX_BYTES:', process.env.LOGOS_EXT_HOST_IPC_MAX_BYTES ?? 'unset')
   log('WEBVIEW_MSG_RATE_LIMIT:', process.env.LOGOS_EXT_HOST_WEBVIEW_MSG_RATE_LIMIT ?? 'unset')
   log('WEBVIEW_MSG_BURST:', process.env.LOGOS_EXT_HOST_WEBVIEW_MSG_BURST ?? 'unset')
-  if (autoHeapSnapshot) {
-    if (heapSnapshotOnStartup) {
-      takeHeapSnapshot('startup-immediate')
-    }
-    process.on('uncaughtException', (error) => {
-      takeHeapSnapshot(`uncaughtException:${error?.name ?? 'Error'}`)
-      throw error
-    })
-    process.on('unhandledRejection', (reason) => {
+  // Prevent extension bugs from crashing the host process.
+  // Extensions run untrusted async code; an unhandled rejection must never
+  // take down the whole extension host.
+  process.on('unhandledRejection', (reason) => {
+    const msg = reason instanceof Error
+      ? `${reason.message}\n${reason.stack ?? ''}`
+      : String(reason)
+    log(`unhandledRejection (suppressed): ${msg}`)
+    if (autoHeapSnapshot) {
       takeHeapSnapshot('unhandledRejection')
-      log(`unhandledRejection ${reason instanceof Error ? reason.message : String(reason)}`)
-    })
+    }
+  })
+  process.on('uncaughtException', (error) => {
+    log(`uncaughtException (suppressed): ${error?.message ?? String(error)}\n${error?.stack ?? ''}`)
+    if (autoHeapSnapshot) {
+      takeHeapSnapshot(`uncaughtException:${error?.name ?? 'Error'}`)
+    }
+  })
+
+  if (autoHeapSnapshot && heapSnapshotOnStartup) {
+    takeHeapSnapshot('startup-immediate')
   }
   if (debugMem || autoHeapSnapshot) {
     setInterval(() => {

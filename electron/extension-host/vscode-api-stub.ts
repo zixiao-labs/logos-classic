@@ -1878,6 +1878,10 @@ export namespace workspace {
     })
   }
 
+  export function registerFileSystemProvider(_scheme: string, _provider: unknown, _options?: { isCaseSensitive?: boolean; isReadonly?: boolean }): Disposable {
+    return new Disposable(() => {})
+  }
+
   // TODO (Phase 2): Implement configuration
   export function getConfiguration(_section?: string, _scope?: ConfigurationScope): WorkspaceConfiguration {
     return {
@@ -2205,31 +2209,46 @@ export namespace window {
     return new Disposable(() => {})
   }
 
-  export function createOutputChannel(name: string, options?: { log?: boolean }): OutputChannel & { trace: (value: string) => void; debug: (value: string) => void; info: (value: string) => void; warn: (value: string) => void; error: (value: string) => void } {
+  export function registerWebviewPanelSerializer(_viewType: string, _serializer: unknown): Disposable {
+    return new Disposable(() => {})
+  }
+
+  export function createOutputChannel(name: string, options?: { log?: boolean }): OutputChannel & { trace: (value: string | Error, ...args: unknown[]) => void; debug: (value: string | Error, ...args: unknown[]) => void; info: (value: string | Error, ...args: unknown[]) => void; warn: (value: string | Error, ...args: unknown[]) => void; error: (value: string | Error, ...args: unknown[]) => void } {
     const logToConsole = options?.log ?? false
-    const write = (level: string, value: string) => {
-      if (!value) {
-        return
-      }
+    const formatArgs = (value: string | Error, args: unknown[]): string => {
+      const base = value instanceof Error ? `${value.message}\n${value.stack ?? ''}` : String(value)
+      if (args.length === 0) return base
+      const rest = args.map(a => {
+        if (a instanceof Error) return `${a.message}\n${a.stack ?? ''}`
+        if (typeof a === 'object' && a !== null) {
+          try { return JSON.stringify(a) } catch { return String(a) }
+        }
+        return String(a)
+      }).join(' ')
+      return `${base} ${rest}`
+    }
+    const write = (level: string, value: string | Error, args: unknown[]) => {
       if (logToConsole) {
-        console.log(`[output:${name}:${level}] ${value}`)
+        console.log(`[output:${name}:${level}] ${formatArgs(value, args)}`)
       }
     }
     return {
       name,
       append: (value: string) => {
-        if (value) {
-          write('append', value)
+        if (value && logToConsole) {
+          console.log(`[output:${name}] ${value}`)
         }
       },
       appendLine: (value: string) => {
-        write('appendLine', value)
+        if (logToConsole) {
+          console.log(`[output:${name}] ${value}`)
+        }
       },
-      trace: (value: string) => write('trace', value),
-      debug: (value: string) => write('debug', value),
-      info: (value: string) => write('info', value),
-      warn: (value: string) => write('warn', value),
-      error: (value: string) => write('error', value),
+      trace: (value: string | Error, ...args: unknown[]) => write('trace', value, args),
+      debug: (value: string | Error, ...args: unknown[]) => write('debug', value, args),
+      info: (value: string | Error, ...args: unknown[]) => write('info', value, args),
+      warn: (value: string | Error, ...args: unknown[]) => write('warn', value, args),
+      error: (value: string | Error, ...args: unknown[]) => write('error', value, args),
       clear: () => {},
       show: () => {},
       hide: () => {},
@@ -3427,6 +3446,44 @@ export enum ExtensionMode {
   Test = 3
 }
 
+export enum EnvironmentVariableMutatorType {
+  Replace = 1,
+  Append = 2,
+  Prepend = 3
+}
+
+export interface EnvironmentVariableMutator {
+  readonly type: EnvironmentVariableMutatorType
+  readonly value: string
+  readonly options: { applyAtProcessCreation?: boolean; applyAtShellIntegration?: boolean }
+}
+
+export interface EnvironmentVariableCollection {
+  persistent: boolean
+  replace(variable: string, value: string): void
+  append(variable: string, value: string): void
+  prepend(variable: string, value: string): void
+  get(variable: string): EnvironmentVariableMutator | undefined
+  forEach(callback: (variable: string, mutator: EnvironmentVariableMutator, collection: EnvironmentVariableCollection) => void, thisArg?: unknown): void
+  delete(variable: string): void
+  clear(): void
+}
+
+export function createEnvironmentVariableCollection(): EnvironmentVariableCollection {
+  const store = new Map<string, EnvironmentVariableMutator>()
+  const col: EnvironmentVariableCollection = {
+    persistent: true,
+    replace(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Replace, value, options: {} }) },
+    append(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Append, value, options: {} }) },
+    prepend(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Prepend, value, options: {} }) },
+    get(variable) { return store.get(variable) },
+    forEach(callback, thisArg) { store.forEach((mutator, variable) => callback.call(thisArg, variable, mutator, col)) },
+    delete(variable) { store.delete(variable) },
+    clear() { store.clear() }
+  }
+  return col
+}
+
 export interface Memento {
   get<T>(key: string, defaultValue?: T): T | undefined
   update(key: string, value: any): Promise<void>
@@ -3644,6 +3701,45 @@ export namespace debug {
 }
 
 // ============================================================================
+// NotebookCellOutputItem
+// ============================================================================
+
+export class NotebookCellOutputItem {
+  mime: string
+  data: Uint8Array
+
+  constructor(data: Uint8Array, mime: string) {
+    this.data = data
+    this.mime = mime
+  }
+
+  static error(err: Error): NotebookCellOutputItem {
+    const json = JSON.stringify({ name: err.name, message: err.message, stack: err.stack })
+    return new NotebookCellOutputItem(Buffer.from(json), 'application/vnd.code.notebook.error')
+  }
+
+  static text(value: string, mime = 'text/plain'): NotebookCellOutputItem {
+    return new NotebookCellOutputItem(Buffer.from(value), mime)
+  }
+
+  static json(value: unknown, mime = 'application/json'): NotebookCellOutputItem {
+    return new NotebookCellOutputItem(Buffer.from(JSON.stringify(value)), mime)
+  }
+
+  static bytes(value: Uint8Array, mime = 'application/octet-stream'): NotebookCellOutputItem {
+    return new NotebookCellOutputItem(value, mime)
+  }
+
+  static stdout(value: string): NotebookCellOutputItem {
+    return new NotebookCellOutputItem(Buffer.from(value), 'application/vnd.code.notebook.stdout')
+  }
+
+  static stderr(value: string): NotebookCellOutputItem {
+    return new NotebookCellOutputItem(Buffer.from(value), 'application/vnd.code.notebook.stderr')
+  }
+}
+
+// ============================================================================
 // Export all as module
 // ============================================================================
 
@@ -3700,5 +3796,7 @@ export const vscodeModule = {
   debug,
   DebugAdapterExecutable,
   DebugAdapterServer,
-  DebugAdapterInlineImplementation
+  DebugAdapterInlineImplementation,
+  NotebookCellOutputItem,
+  EnvironmentVariableMutatorType
 }
