@@ -8,7 +8,11 @@
 import { promises as fsPromises } from 'fs'
 import path from 'path'
 
-const minimatch = require('minimatch') as (value: string, pattern: string, options?: { dot?: boolean }) => boolean
+const _minimatchModule = require('minimatch') as { minimatch?: (value: string, pattern: string, options?: { dot?: boolean }) => boolean } | ((value: string, pattern: string, options?: { dot?: boolean }) => boolean)
+const minimatch: (value: string, pattern: string, options?: { dot?: boolean }) => boolean =
+  typeof _minimatchModule === 'function'
+    ? _minimatchModule
+    : ((_minimatchModule as { minimatch?: (...args: unknown[]) => boolean }).minimatch ?? (() => false))
 type Thenable<T> = PromiseLike<T>
 
 type MainBridge = {
@@ -252,6 +256,22 @@ export interface TextEditorEdit {
 export interface TextEditorDecorationType {
   key: string
   dispose(): void
+}
+
+export interface DecorationRenderOptions {
+  backgroundColor?: string
+  border?: string
+  borderColor?: string
+  color?: string
+  cursor?: string
+  fontStyle?: string
+  fontWeight?: string
+  isWholeLine?: boolean
+  opacity?: string
+  outline?: string
+  overviewRulerColor?: string
+  textDecoration?: string
+  [key: string]: unknown
 }
 
 export interface DecorationOptions {
@@ -1714,10 +1734,109 @@ export namespace workspace {
     const uri = new Uri('untitled', '', `/Untitled-${Date.now()}`)
     return __internalOpenDocument({ uri: uri.fsPath, languageId, content, version: 1 })
   }
-  // export function saveAll(includeUntitled?: boolean): Promise<boolean>
-  // export function applyEdit(edit: WorkspaceEdit): Promise<boolean>
-  // export function findFiles(include: GlobPattern, exclude?: GlobPattern, maxResults?: number): Promise<Uri[]>
-  // export function createFileSystemWatcher(globPattern: GlobPattern, ignoreCreateEvents?: boolean, ignoreChangeEvents?: boolean, ignoreDeleteEvents?: boolean): FileSystemWatcher
+  export async function saveAll(_includeUntitled?: boolean): Promise<boolean> {
+    return true
+  }
+
+  export async function applyEdit(edit: WorkspaceEdit): Promise<boolean> {
+    const serialized = toExtensionWorkspaceEdit(edit)
+    try {
+      const result = await requestMain<boolean>('uiRequest', {
+        uiType: 'applyEdit',
+        payload: { edit: serialized }
+      })
+      return result ?? false
+    } catch {
+      return false
+    }
+  }
+
+  export async function findFiles(
+    include: GlobPattern,
+    exclude?: GlobPattern | null,
+    maxResults?: number
+  ): Promise<Uri[]> {
+    const rootPath = workspace.workspaceFolders?.[0]?.uri.fsPath
+    if (!rootPath) {
+      return []
+    }
+    const rootDir: string = rootPath
+    const results: Uri[] = []
+    const maxCount = maxResults ?? 1000
+
+    async function scan(dir: string): Promise<void> {
+      if (results.length >= maxCount) {
+        return
+      }
+      let entries: import('fs').Dirent[]
+      try {
+        entries = await fsPromises.readdir(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        if (results.length >= maxCount) {
+          return
+        }
+        const fullPath = path.join(dir, entry.name)
+        const relative = path.relative(rootDir, fullPath).replace(/\\/g, '/')
+        if (entry.isDirectory()) {
+          if (entry.name === 'node_modules' || entry.name === '.git') {
+            continue
+          }
+          if (exclude && minimatch(relative + '/', exclude, { dot: true })) {
+            continue
+          }
+          await scan(fullPath)
+        } else {
+          if (!minimatch(relative, include, { dot: true })) {
+            continue
+          }
+          if (exclude && minimatch(relative, exclude, { dot: true })) {
+            continue
+          }
+          results.push(Uri.file(fullPath))
+        }
+      }
+    }
+
+    await scan(rootDir)
+    return results
+  }
+
+  export function getWorkspaceFolder(uri: Uri): WorkspaceFolder | undefined {
+    const uriPath = uri.fsPath || uri.path
+    if (!workspace.workspaceFolders) {
+      return undefined
+    }
+    return workspace.workspaceFolders.find(folder => {
+      const folderPath = folder.uri.fsPath || folder.uri.path
+      return uriPath === folderPath || uriPath.startsWith(folderPath + '/') || uriPath.startsWith(folderPath + path.sep)
+    })
+  }
+
+  export function asRelativePath(pathOrUri: string | Uri, includeWorkspaceFolder?: boolean): string {
+    const absolutePath = typeof pathOrUri === 'string' ? pathOrUri : (pathOrUri.fsPath || pathOrUri.path)
+    const folders = workspace.workspaceFolders
+    if (!folders || folders.length === 0) {
+      return absolutePath
+    }
+    for (const folder of folders) {
+      const folderPath = folder.uri.fsPath || folder.uri.path
+      if (absolutePath === folderPath || absolutePath.startsWith(folderPath + '/') || absolutePath.startsWith(folderPath + path.sep)) {
+        const relative = path.relative(folderPath, absolutePath).replace(/\\/g, '/')
+        if (includeWorkspaceFolder && folders.length > 1) {
+          return `${folder.name}/${relative}`
+        }
+        return relative
+      }
+    }
+    return absolutePath
+  }
+
+  export let isTrusted = true
+  export const onDidGrantWorkspaceTrustEmitter = new EventEmitter<void>()
+  export const onDidGrantWorkspaceTrust: Event<void> = onDidGrantWorkspaceTrustEmitter.event
 
   // Events (stub definitions)
   export const onDidOpenTextDocument: Event<TextDocument> = onDidOpenTextDocumentEmitter.event
@@ -2163,6 +2282,22 @@ export namespace window {
       }
     })
   }
+
+  export function createTextEditorDecorationType(_options: DecorationRenderOptions): TextEditorDecorationType {
+    const key = `decoration_${Date.now()}_${Math.random().toString(36).slice(2)}`
+    return {
+      key,
+      dispose: () => {}
+    }
+  }
+
+  export let terminals: Terminal[] = []
+
+  const onDidOpenTerminalEmitter = new EventEmitter<Terminal>()
+  const onDidCloseTerminalEmitter = new EventEmitter<Terminal>()
+
+  export const onDidOpenTerminal: Event<Terminal> = onDidOpenTerminalEmitter.event
+  export const onDidCloseTerminal: Event<Terminal> = onDidCloseTerminalEmitter.event
 }
 
 export interface ColorTheme {

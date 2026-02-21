@@ -463,6 +463,14 @@ async function handleUiRequest(requestId: string, uiType: string, payload?: unkn
     return
   }
 
+  if (uiType === 'applyEdit') {
+    const editPayload = payload as { edit: unknown }
+    const script = `window.__logosApplyWorkspaceEdit ? window.__logosApplyWorkspaceEdit(${JSON.stringify(editPayload.edit)}) : Promise.resolve(false)`
+    const result = await window.webContents.executeJavaScript(script, true)
+    sendUiResponse(requestId, true, result ?? false)
+    return
+  }
+
   if (uiType === 'command') {
     const commandPayload = payload as { command?: string; args?: unknown[] }
     const script = `window.__logosHandleExtensionCommand ? window.__logosHandleExtensionCommand(${JSON.stringify(commandPayload)}) : Promise.resolve(undefined)`
@@ -888,7 +896,7 @@ export async function installVsix(vsixPath: string): Promise<LocalExtensionInfo>
 
     const state = await loadExtensionState()
     const enabled = state.extensions[id]?.enabled ?? true
-    const trusted = state.extensions[id]?.trusted ?? false
+    const trusted = state.extensions[id]?.trusted ?? true
     state.extensions[id] = {
       enabled,
       installedAt: Date.now(),
