@@ -8,6 +8,7 @@ import {
   createExtensionContext,
   vscodeApi
 } from './vscode'
+import { createEnvironmentVariableCollection, EnvironmentVariableCollection } from './vscode-api-stub'
 
 const minimatch = require('minimatch') as (value: string, pattern: string, options?: { dot?: boolean }) => boolean
 
@@ -33,6 +34,15 @@ interface ExtensionContext {
   workspaceState: { get: <T>(key: string, defaultValue?: T) => T | undefined; update: (key: string, value: unknown) => Promise<void> }
   secrets: { get: (key: string) => Promise<string | undefined>; store: (key: string, value: string) => Promise<void>; delete: (key: string) => Promise<void> }
   asAbsolutePath: (relativePath: string) => string
+  environmentVariableCollection: EnvironmentVariableCollection
+  extension: {
+    id: string
+    extensionPath: string
+    extensionUri: unknown
+    isActive: boolean
+    packageJSON: Record<string, unknown>
+    exports: unknown
+  }
 }
 
 interface ActiveExtension {
@@ -286,7 +296,7 @@ export class ExtensionHost {
         deactivate?: () => unknown
       }
 
-      const context = await this.createContext(entry.id, entry.extensionPath)
+      const context = await this.createContext(entry.id, entry.extensionPath, entry.manifest)
 
       if (typeof moduleExports.activate === 'function') {
         const exportsValue = await Promise.resolve(moduleExports.activate(context))
@@ -352,22 +362,32 @@ export class ExtensionHost {
     return { schemaVersion: 1, extensions: {} }
   }
 
-  private async createContext(id: string, extensionPath: string): Promise<ExtensionContext> {
+  private async createContext(id: string, extensionPath: string, manifest: ExtensionManifest): Promise<ExtensionContext> {
     const storagePath = path.join(this.extensionsRoot, '.storage', sanitizeExtensionId(id))
     await fs.mkdir(storagePath, { recursive: true })
     const storage = createExtensionContext(storagePath)
+    const extensionUri = vscodeApi.Uri.file(extensionPath)
 
     return {
       subscriptions: [],
       extensionPath,
       storagePath,
       globalStoragePath: storagePath,
-      extensionUri: vscodeApi.Uri.file(extensionPath),
+      extensionUri,
       globalStorageUri: vscodeApi.Uri.file(storagePath),
       globalState: storage.globalState,
       workspaceState: storage.workspaceState,
       secrets: storage.secrets,
-      asAbsolutePath: (relativePath: string) => path.join(extensionPath, relativePath)
+      asAbsolutePath: (relativePath: string) => path.join(extensionPath, relativePath),
+      environmentVariableCollection: createEnvironmentVariableCollection(),
+      extension: {
+        id,
+        extensionPath,
+        extensionUri,
+        isActive: true,
+        packageJSON: manifest as unknown as Record<string, unknown>,
+        exports: undefined
+      }
     }
   }
 }

@@ -99,6 +99,7 @@ import { useEditorStore } from '@/stores/editor'
 import { useDiffStore } from '@/stores/diff'
 import type { ExtensionHostMessage } from '@/types'
 import { detectLanguage } from '@/utils'
+import * as monaco from 'monaco-editor'
 
 const app = createApp(App)
 const pinia = createPinia()
@@ -204,6 +205,46 @@ const loadContentForUri = async (value: string) => {
   }
 
   return undefined
+}
+
+type WorkspaceEditEntry = {
+  uri: string
+  edits: Array<{
+    range: { start: { line: number; character: number }; end: { line: number; character: number } }
+    newText: string
+  }>
+}
+
+// Expose a handler for extension-driven workspace edits (used by workspace.applyEdit)
+;(window as any).__logosApplyWorkspaceEdit = async (edit: { edits: WorkspaceEditEntry[] }): Promise<boolean> => {
+  if (!edit?.edits?.length) {
+    return false
+  }
+  let applied = false
+  for (const entry of edit.edits) {
+    if (!entry.edits?.length) {
+      continue
+    }
+    const uri = entry.uri.startsWith('file://') ? monaco.Uri.parse(entry.uri) : monaco.Uri.file(entry.uri)
+    const model = monaco.editor.getModel(uri)
+    if (!model) {
+      continue
+    }
+    const monacoEdits = entry.edits.map(e => ({
+      range: new monaco.Range(
+        e.range.start.line + 1,
+        e.range.start.character + 1,
+        e.range.end.line + 1,
+        e.range.end.character + 1
+      ),
+      text: e.newText
+    }))
+    if (monacoEdits.length > 0) {
+      model.pushEditOperations([], monacoEdits, () => null)
+      applied = true
+    }
+  }
+  return applied
 }
 
 if (window.electronAPI?.extensions?.onMessage) {

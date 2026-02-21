@@ -8,7 +8,11 @@
 import { promises as fsPromises } from 'fs'
 import path from 'path'
 
-const minimatch = require('minimatch') as (value: string, pattern: string, options?: { dot?: boolean }) => boolean
+const _minimatchModule = require('minimatch') as { minimatch?: (value: string, pattern: string, options?: { dot?: boolean }) => boolean } | ((value: string, pattern: string, options?: { dot?: boolean }) => boolean)
+const minimatch: (value: string, pattern: string, options?: { dot?: boolean }) => boolean =
+  typeof _minimatchModule === 'function'
+    ? _minimatchModule
+    : ((_minimatchModule as { minimatch?: (...args: unknown[]) => boolean }).minimatch ?? (() => false))
 type Thenable<T> = PromiseLike<T>
 
 type MainBridge = {
@@ -252,6 +256,22 @@ export interface TextEditorEdit {
 export interface TextEditorDecorationType {
   key: string
   dispose(): void
+}
+
+export interface DecorationRenderOptions {
+  backgroundColor?: string
+  border?: string
+  borderColor?: string
+  color?: string
+  cursor?: string
+  fontStyle?: string
+  fontWeight?: string
+  isWholeLine?: boolean
+  opacity?: string
+  outline?: string
+  overviewRulerColor?: string
+  textDecoration?: string
+  [key: string]: unknown
 }
 
 export interface DecorationOptions {
@@ -1714,10 +1734,109 @@ export namespace workspace {
     const uri = new Uri('untitled', '', `/Untitled-${Date.now()}`)
     return __internalOpenDocument({ uri: uri.fsPath, languageId, content, version: 1 })
   }
-  // export function saveAll(includeUntitled?: boolean): Promise<boolean>
-  // export function applyEdit(edit: WorkspaceEdit): Promise<boolean>
-  // export function findFiles(include: GlobPattern, exclude?: GlobPattern, maxResults?: number): Promise<Uri[]>
-  // export function createFileSystemWatcher(globPattern: GlobPattern, ignoreCreateEvents?: boolean, ignoreChangeEvents?: boolean, ignoreDeleteEvents?: boolean): FileSystemWatcher
+  export async function saveAll(_includeUntitled?: boolean): Promise<boolean> {
+    return true
+  }
+
+  export async function applyEdit(edit: WorkspaceEdit): Promise<boolean> {
+    const serialized = toExtensionWorkspaceEdit(edit)
+    try {
+      const result = await requestMain<boolean>('uiRequest', {
+        uiType: 'applyEdit',
+        payload: { edit: serialized }
+      })
+      return result ?? false
+    } catch {
+      return false
+    }
+  }
+
+  export async function findFiles(
+    include: GlobPattern,
+    exclude?: GlobPattern | null,
+    maxResults?: number
+  ): Promise<Uri[]> {
+    const rootPath = workspace.workspaceFolders?.[0]?.uri.fsPath
+    if (!rootPath) {
+      return []
+    }
+    const rootDir: string = rootPath
+    const results: Uri[] = []
+    const maxCount = maxResults ?? 1000
+
+    async function scan(dir: string): Promise<void> {
+      if (results.length >= maxCount) {
+        return
+      }
+      let entries: import('fs').Dirent[]
+      try {
+        entries = await fsPromises.readdir(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        if (results.length >= maxCount) {
+          return
+        }
+        const fullPath = path.join(dir, entry.name)
+        const relative = path.relative(rootDir, fullPath).replace(/\\/g, '/')
+        if (entry.isDirectory()) {
+          if (entry.name === 'node_modules' || entry.name === '.git') {
+            continue
+          }
+          if (exclude && minimatch(relative + '/', exclude, { dot: true })) {
+            continue
+          }
+          await scan(fullPath)
+        } else {
+          if (!minimatch(relative, include, { dot: true })) {
+            continue
+          }
+          if (exclude && minimatch(relative, exclude, { dot: true })) {
+            continue
+          }
+          results.push(Uri.file(fullPath))
+        }
+      }
+    }
+
+    await scan(rootDir)
+    return results
+  }
+
+  export function getWorkspaceFolder(uri: Uri): WorkspaceFolder | undefined {
+    const uriPath = uri.fsPath || uri.path
+    if (!workspace.workspaceFolders) {
+      return undefined
+    }
+    return workspace.workspaceFolders.find(folder => {
+      const folderPath = folder.uri.fsPath || folder.uri.path
+      return uriPath === folderPath || uriPath.startsWith(folderPath + '/') || uriPath.startsWith(folderPath + path.sep)
+    })
+  }
+
+  export function asRelativePath(pathOrUri: string | Uri, includeWorkspaceFolder?: boolean): string {
+    const absolutePath = typeof pathOrUri === 'string' ? pathOrUri : (pathOrUri.fsPath || pathOrUri.path)
+    const folders = workspace.workspaceFolders
+    if (!folders || folders.length === 0) {
+      return absolutePath
+    }
+    for (const folder of folders) {
+      const folderPath = folder.uri.fsPath || folder.uri.path
+      if (absolutePath === folderPath || absolutePath.startsWith(folderPath + '/') || absolutePath.startsWith(folderPath + path.sep)) {
+        const relative = path.relative(folderPath, absolutePath).replace(/\\/g, '/')
+        if (includeWorkspaceFolder && folders.length > 1) {
+          return `${folder.name}/${relative}`
+        }
+        return relative
+      }
+    }
+    return absolutePath
+  }
+
+  export let isTrusted = true
+  export const onDidGrantWorkspaceTrustEmitter = new EventEmitter<void>()
+  export const onDidGrantWorkspaceTrust: Event<void> = onDidGrantWorkspaceTrustEmitter.event
 
   // Events (stub definitions)
   export const onDidOpenTextDocument: Event<TextDocument> = onDidOpenTextDocumentEmitter.event
@@ -1757,6 +1876,10 @@ export namespace workspace {
         textDocumentContentProviders.delete(_scheme)
       }
     })
+  }
+
+  export function registerFileSystemProvider(_scheme: string, _provider: unknown, _options?: { isCaseSensitive?: boolean; isReadonly?: boolean }): Disposable {
+    return new Disposable(() => {})
   }
 
   // TODO (Phase 2): Implement configuration
@@ -2086,31 +2209,46 @@ export namespace window {
     return new Disposable(() => {})
   }
 
-  export function createOutputChannel(name: string, options?: { log?: boolean }): OutputChannel & { trace: (value: string) => void; debug: (value: string) => void; info: (value: string) => void; warn: (value: string) => void; error: (value: string) => void } {
+  export function registerWebviewPanelSerializer(_viewType: string, _serializer: unknown): Disposable {
+    return new Disposable(() => {})
+  }
+
+  export function createOutputChannel(name: string, options?: { log?: boolean }): OutputChannel & { trace: (value: string | Error, ...args: unknown[]) => void; debug: (value: string | Error, ...args: unknown[]) => void; info: (value: string | Error, ...args: unknown[]) => void; warn: (value: string | Error, ...args: unknown[]) => void; error: (value: string | Error, ...args: unknown[]) => void } {
     const logToConsole = options?.log ?? false
-    const write = (level: string, value: string) => {
-      if (!value) {
-        return
-      }
+    const formatArgs = (value: string | Error, args: unknown[]): string => {
+      const base = value instanceof Error ? `${value.message}\n${value.stack ?? ''}` : String(value)
+      if (args.length === 0) return base
+      const rest = args.map(a => {
+        if (a instanceof Error) return `${a.message}\n${a.stack ?? ''}`
+        if (typeof a === 'object' && a !== null) {
+          try { return JSON.stringify(a) } catch { return String(a) }
+        }
+        return String(a)
+      }).join(' ')
+      return `${base} ${rest}`
+    }
+    const write = (level: string, value: string | Error, args: unknown[]) => {
       if (logToConsole) {
-        console.log(`[output:${name}:${level}] ${value}`)
+        console.log(`[output:${name}:${level}] ${formatArgs(value, args)}`)
       }
     }
     return {
       name,
       append: (value: string) => {
-        if (value) {
-          write('append', value)
+        if (value && logToConsole) {
+          console.log(`[output:${name}] ${value}`)
         }
       },
       appendLine: (value: string) => {
-        write('appendLine', value)
+        if (logToConsole) {
+          console.log(`[output:${name}] ${value}`)
+        }
       },
-      trace: (value: string) => write('trace', value),
-      debug: (value: string) => write('debug', value),
-      info: (value: string) => write('info', value),
-      warn: (value: string) => write('warn', value),
-      error: (value: string) => write('error', value),
+      trace: (value: string | Error, ...args: unknown[]) => write('trace', value, args),
+      debug: (value: string | Error, ...args: unknown[]) => write('debug', value, args),
+      info: (value: string | Error, ...args: unknown[]) => write('info', value, args),
+      warn: (value: string | Error, ...args: unknown[]) => write('warn', value, args),
+      error: (value: string | Error, ...args: unknown[]) => write('error', value, args),
       clear: () => {},
       show: () => {},
       hide: () => {},
@@ -2163,6 +2301,22 @@ export namespace window {
       }
     })
   }
+
+  export function createTextEditorDecorationType(_options: DecorationRenderOptions): TextEditorDecorationType {
+    const key = `decoration_${Date.now()}_${Math.random().toString(36).slice(2)}`
+    return {
+      key,
+      dispose: () => {}
+    }
+  }
+
+  export let terminals: Terminal[] = []
+
+  const onDidOpenTerminalEmitter = new EventEmitter<Terminal>()
+  const onDidCloseTerminalEmitter = new EventEmitter<Terminal>()
+
+  export const onDidOpenTerminal: Event<Terminal> = onDidOpenTerminalEmitter.event
+  export const onDidCloseTerminal: Event<Terminal> = onDidCloseTerminalEmitter.event
 }
 
 export interface ColorTheme {
@@ -3292,6 +3446,44 @@ export enum ExtensionMode {
   Test = 3
 }
 
+export enum EnvironmentVariableMutatorType {
+  Replace = 1,
+  Append = 2,
+  Prepend = 3
+}
+
+export interface EnvironmentVariableMutator {
+  readonly type: EnvironmentVariableMutatorType
+  readonly value: string
+  readonly options: { applyAtProcessCreation?: boolean; applyAtShellIntegration?: boolean }
+}
+
+export interface EnvironmentVariableCollection {
+  persistent: boolean
+  replace(variable: string, value: string): void
+  append(variable: string, value: string): void
+  prepend(variable: string, value: string): void
+  get(variable: string): EnvironmentVariableMutator | undefined
+  forEach(callback: (variable: string, mutator: EnvironmentVariableMutator, collection: EnvironmentVariableCollection) => void, thisArg?: unknown): void
+  delete(variable: string): void
+  clear(): void
+}
+
+export function createEnvironmentVariableCollection(): EnvironmentVariableCollection {
+  const store = new Map<string, EnvironmentVariableMutator>()
+  const col: EnvironmentVariableCollection = {
+    persistent: true,
+    replace(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Replace, value, options: {} }) },
+    append(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Append, value, options: {} }) },
+    prepend(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Prepend, value, options: {} }) },
+    get(variable) { return store.get(variable) },
+    forEach(callback, thisArg) { store.forEach((mutator, variable) => callback.call(thisArg, variable, mutator, col)) },
+    delete(variable) { store.delete(variable) },
+    clear() { store.clear() }
+  }
+  return col
+}
+
 export interface Memento {
   get<T>(key: string, defaultValue?: T): T | undefined
   update(key: string, value: any): Promise<void>
@@ -3509,6 +3701,45 @@ export namespace debug {
 }
 
 // ============================================================================
+// NotebookCellOutputItem
+// ============================================================================
+
+export class NotebookCellOutputItem {
+  mime: string
+  data: Uint8Array
+
+  constructor(data: Uint8Array, mime: string) {
+    this.data = data
+    this.mime = mime
+  }
+
+  static error(err: Error): NotebookCellOutputItem {
+    const json = JSON.stringify({ name: err.name, message: err.message, stack: err.stack })
+    return new NotebookCellOutputItem(Buffer.from(json), 'application/vnd.code.notebook.error')
+  }
+
+  static text(value: string, mime = 'text/plain'): NotebookCellOutputItem {
+    return new NotebookCellOutputItem(Buffer.from(value), mime)
+  }
+
+  static json(value: unknown, mime = 'application/json'): NotebookCellOutputItem {
+    return new NotebookCellOutputItem(Buffer.from(JSON.stringify(value)), mime)
+  }
+
+  static bytes(value: Uint8Array, mime = 'application/octet-stream'): NotebookCellOutputItem {
+    return new NotebookCellOutputItem(value, mime)
+  }
+
+  static stdout(value: string): NotebookCellOutputItem {
+    return new NotebookCellOutputItem(Buffer.from(value), 'application/vnd.code.notebook.stdout')
+  }
+
+  static stderr(value: string): NotebookCellOutputItem {
+    return new NotebookCellOutputItem(Buffer.from(value), 'application/vnd.code.notebook.stderr')
+  }
+}
+
+// ============================================================================
 // Export all as module
 // ============================================================================
 
@@ -3565,5 +3796,7 @@ export const vscodeModule = {
   debug,
   DebugAdapterExecutable,
   DebugAdapterServer,
-  DebugAdapterInlineImplementation
+  DebugAdapterInlineImplementation,
+  NotebookCellOutputItem,
+  EnvironmentVariableMutatorType
 }
