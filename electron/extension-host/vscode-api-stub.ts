@@ -1650,6 +1650,18 @@ export interface DiagnosticRelatedInformation {
   message: string
 }
 
+export interface DiagnosticCollection {
+  readonly name: string
+  set(uri: Uri, diagnostics: Diagnostic[] | undefined): void
+  delete(uri: Uri): void
+  clear(): void
+  forEach(callback: (uri: Uri, diagnostics: Diagnostic[], collection: DiagnosticCollection) => void): void
+  get(uri: Uri): Diagnostic[] | undefined
+  has(uri: Uri): boolean
+  dispose(): void
+  [Symbol.iterator](): Iterator<[Uri, Diagnostic[]]>
+}
+
 export type Event<T> = (listener: (event: T) => void) => { dispose(): void }
 
 export interface CancellationToken {
@@ -2803,6 +2815,86 @@ export namespace languages {
   }
 
   // TODO (Phase 2): Add more language providers
+
+  // Diagnostic collection storage
+  const _diagnosticCollections = new Map<string, Map<string, Diagnostic[]>>()
+  const _diagnosticsChangeListeners: Array<(e: { uris: Uri[] }) => void> = []
+
+  function _fireDiagnosticsChange(uris: Uri[]): void {
+    for (const listener of _diagnosticsChangeListeners) {
+      try { listener({ uris }) } catch { /* ignore */ }
+    }
+  }
+
+  export function onDidChangeDiagnostics(listener: (e: { uris: Uri[] }) => void): Disposable {
+    _diagnosticsChangeListeners.push(listener)
+    return new Disposable(() => {
+      const idx = _diagnosticsChangeListeners.indexOf(listener)
+      if (idx >= 0) _diagnosticsChangeListeners.splice(idx, 1)
+    })
+  }
+
+  export function getDiagnostics(resource?: Uri): Diagnostic[] | Array<[Uri, Diagnostic[]]> {
+    if (resource) {
+      for (const collection of _diagnosticCollections.values()) {
+        const diags = collection.get(resource.toString())
+        if (diags) return diags
+      }
+      return []
+    }
+    const result: Array<[Uri, Diagnostic[]]> = []
+    for (const collection of _diagnosticCollections.values()) {
+      for (const [uriStr, diags] of collection.entries()) {
+        result.push([Uri.parse(uriStr), diags])
+      }
+    }
+    return result
+  }
+
+  export function createDiagnosticCollection(name?: string): DiagnosticCollection {
+    const collectionName = name ?? `collection_${Date.now()}`
+    const store = new Map<string, Diagnostic[]>()
+    _diagnosticCollections.set(collectionName, store)
+    const col: DiagnosticCollection = {
+      name: collectionName,
+      set(uri: Uri, diagnostics: Diagnostic[] | undefined): void {
+        const key = uri.toString()
+        if (diagnostics && diagnostics.length > 0) {
+          store.set(key, diagnostics)
+        } else {
+          store.delete(key)
+        }
+        _fireDiagnosticsChange([uri])
+      },
+      delete(uri: Uri): void {
+        store.delete(uri.toString())
+        _fireDiagnosticsChange([uri])
+      },
+      clear(): void {
+        const uris = Array.from(store.keys()).map(s => Uri.parse(s))
+        store.clear()
+        if (uris.length > 0) _fireDiagnosticsChange(uris)
+      },
+      forEach(callback: (uri: Uri, diagnostics: Diagnostic[], collection: DiagnosticCollection) => void): void {
+        store.forEach((diags, uriStr) => callback(Uri.parse(uriStr), diags, col))
+      },
+      get(uri: Uri): Diagnostic[] | undefined {
+        return store.get(uri.toString())
+      },
+      has(uri: Uri): boolean {
+        return store.has(uri.toString())
+      },
+      dispose(): void {
+        store.clear()
+        _diagnosticCollections.delete(collectionName)
+      },
+      [Symbol.iterator](): Iterator<[Uri, Diagnostic[]]> {
+        const entries = Array.from(store.entries()).map(([k, v]): [Uri, Diagnostic[]] => [Uri.parse(k), v])
+        return entries[Symbol.iterator]()
+      }
+    }
+    return col
+  }
 }
 
 export interface CodeActionProviderMetadata {
