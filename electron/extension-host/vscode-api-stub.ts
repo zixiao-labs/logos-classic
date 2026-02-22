@@ -230,6 +230,7 @@ export interface TextDocument {
  */
 export interface TextEditor {
   document: TextDocument
+  selection: Selection
   selections: Selection[]
   visibleRanges: Range[]
   options: TextEditorOptions
@@ -723,6 +724,7 @@ function createEditorForDocument(document: TextDocument, selection?: Selection):
   const editorSelection = selection ?? new Selection(0, 0, 0, 0)
   return {
     document,
+    selection: editorSelection,
     selections: [editorSelection],
     visibleRanges: [new Range(0, 0, document.lineCount, 0)],
     options: {},
@@ -2875,8 +2877,10 @@ export function __internalSetSelection(payload: { uri: string; selection: { star
     payload.selection.end.character
   )
   activeTextEditorInternal.selections = [selection]
+  activeTextEditorInternal.selection = selection
   if (window.activeTextEditor) {
     window.activeTextEditor.selections = [selection]
+    window.activeTextEditor.selection = selection
   }
   onDidChangeTextEditorSelectionEmitter.fire({ textEditor: activeTextEditorInternal, selections: [selection] })
 }
