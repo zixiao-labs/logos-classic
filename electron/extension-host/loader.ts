@@ -27,14 +27,19 @@ interface ExtensionContext {
   subscriptions: Array<{ dispose: () => void }>
   extensionPath: string
   storagePath?: string
+  storageUri?: unknown
   globalStoragePath: string
-  extensionUri: unknown
   globalStorageUri: unknown
+  logPath: string
+  logUri: unknown
+  extensionMode: number
+  extensionUri: unknown
   globalState: { get: <T>(key: string, defaultValue?: T) => T | undefined; update: (key: string, value: unknown) => Promise<void> }
   workspaceState: { get: <T>(key: string, defaultValue?: T) => T | undefined; update: (key: string, value: unknown) => Promise<void> }
   secrets: { get: (key: string) => Promise<string | undefined>; store: (key: string, value: string) => Promise<void>; delete: (key: string) => Promise<void> }
   asAbsolutePath: (relativePath: string) => string
   environmentVariableCollection: EnvironmentVariableCollection
+  globalEnvironmentVariableCollection: EnvironmentVariableCollection
   extension: {
     id: string
     extensionPath: string
@@ -365,25 +370,36 @@ export class ExtensionHost {
   private async createContext(id: string, extensionPath: string, manifest: ExtensionManifest): Promise<ExtensionContext> {
     const storagePath = path.join(this.extensionsRoot, '.storage', sanitizeExtensionId(id))
     await fs.mkdir(storagePath, { recursive: true })
+    const logPath = path.join(this.extensionsRoot, '.logs', sanitizeExtensionId(id))
+    await fs.mkdir(logPath, { recursive: true })
     const storage = createExtensionContext(storagePath)
     const extensionUri = vscodeApi.Uri.file(extensionPath)
+    const storageUri = vscodeApi.Uri.file(storagePath)
+    const logUri = vscodeApi.Uri.file(logPath)
+
+    const makeCollection = () => createEnvironmentVariableCollection((entries) => {
+      if (process.send) {
+        process.send({ type: 'envVarCollection', extensionId: id, entries })
+      }
+    })
 
     return {
       subscriptions: [],
       extensionPath,
       storagePath,
+      storageUri,
       globalStoragePath: storagePath,
+      globalStorageUri: storageUri,
+      logPath,
+      logUri,
+      extensionMode: vscodeApi.ExtensionMode.Production,
       extensionUri,
-      globalStorageUri: vscodeApi.Uri.file(storagePath),
       globalState: storage.globalState,
       workspaceState: storage.workspaceState,
       secrets: storage.secrets,
       asAbsolutePath: (relativePath: string) => path.join(extensionPath, relativePath),
-      environmentVariableCollection: createEnvironmentVariableCollection((entries) => {
-        if (process.send) {
-          process.send({ type: 'envVarCollection', extensionId: id, entries })
-        }
-      }),
+      environmentVariableCollection: makeCollection(),
+      globalEnvironmentVariableCollection: makeCollection(),
       extension: {
         id,
         extensionPath,

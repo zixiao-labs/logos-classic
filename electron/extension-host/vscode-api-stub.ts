@@ -2062,6 +2062,17 @@ export namespace env {
   export const uriScheme = 'logos-extension'
   export const uiKind = 1 as UIKind
   export const isTelemetryEnabled = true
+  export const remoteName: string | undefined = undefined
+  export const machineId = (() => {
+    // Stable per-machine ID derived from hostname
+    const crypto = require('crypto') as typeof import('crypto')
+    const os = require('os') as typeof import('os')
+    return crypto.createHash('sha256').update(os.hostname()).digest('hex').slice(0, 32)
+  })()
+  export const sessionId = (() => {
+    const crypto = require('crypto') as typeof import('crypto')
+    return crypto.randomUUID()
+  })()
   const onDidChangeTelemetryEnabledEmitter = new EventEmitter<boolean>()
   let clipboardText = ''
 
@@ -3438,6 +3449,8 @@ export interface ExtensionContext {
   extension: Extension
   asAbsolutePath(relativePath: string): string
   secrets: SecretStorage
+  environmentVariableCollection: EnvironmentVariableCollection
+  globalEnvironmentVariableCollection: EnvironmentVariableCollection
 }
 
 export enum ExtensionMode {
