@@ -6,6 +6,7 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import * as pty from 'node-pty'
 import * as os from 'os'
+import { getExtensionInjectedEnv } from './extensionService'
 
 /** 终端会话接口 */
 interface TerminalSession {
@@ -72,6 +73,9 @@ function getDefaultEnv(): Record<string, string> {
     }
     env.PATH = Array.from(pathSet).join(':')
   }
+
+  // Apply env vars injected by VS Code extensions via environmentVariableCollection
+  Object.assign(env, getExtensionInjectedEnv())
 
   return env
 }

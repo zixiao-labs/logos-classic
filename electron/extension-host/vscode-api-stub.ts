@@ -3469,17 +3469,30 @@ export interface EnvironmentVariableCollection {
   clear(): void
 }
 
-export function createEnvironmentVariableCollection(): EnvironmentVariableCollection {
+export type EnvVarEntry = { variable: string; type: EnvironmentVariableMutatorType; value: string }
+
+export function createEnvironmentVariableCollection(
+  onChange?: (entries: EnvVarEntry[]) => void
+): EnvironmentVariableCollection {
   const store = new Map<string, EnvironmentVariableMutator>()
+
+  function notify() {
+    if (onChange) {
+      const entries: EnvVarEntry[] = []
+      store.forEach((mutator, variable) => entries.push({ variable, type: mutator.type, value: mutator.value }))
+      onChange(entries)
+    }
+  }
+
   const col: EnvironmentVariableCollection = {
     persistent: true,
-    replace(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Replace, value, options: {} }) },
-    append(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Append, value, options: {} }) },
-    prepend(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Prepend, value, options: {} }) },
+    replace(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Replace, value, options: {} }); notify() },
+    append(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Append, value, options: {} }); notify() },
+    prepend(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Prepend, value, options: {} }); notify() },
     get(variable) { return store.get(variable) },
     forEach(callback, thisArg) { store.forEach((mutator, variable) => callback.call(thisArg, variable, mutator, col)) },
-    delete(variable) { store.delete(variable) },
-    clear() { store.clear() }
+    delete(variable) { store.delete(variable); notify() },
+    clear() { store.clear(); notify() }
   }
   return col
 }

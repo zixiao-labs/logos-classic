@@ -379,7 +379,11 @@ export class ExtensionHost {
       workspaceState: storage.workspaceState,
       secrets: storage.secrets,
       asAbsolutePath: (relativePath: string) => path.join(extensionPath, relativePath),
-      environmentVariableCollection: createEnvironmentVariableCollection(),
+      environmentVariableCollection: createEnvironmentVariableCollection((entries) => {
+        if (process.send) {
+          process.send({ type: 'envVarCollection', extensionId: id, entries })
+        }
+      }),
       extension: {
         id,
         extensionPath,
