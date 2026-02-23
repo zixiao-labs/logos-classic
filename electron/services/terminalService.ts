@@ -80,7 +80,7 @@ function getDefaultEnv(): Record<string, string> {
   // Ensure localhost connections bypass any system HTTP proxy.
   // Tools like Claude Code CLI connect to localhost services (e.g. IDE WebSocket servers)
   // and must not be routed through a proxy that can't handle local-to-local forwarding.
-  if (env.http_proxy || env.https_proxy || env.HTTP_PROXY || env.HTTPS_PROXY) {
+  if (env.http_proxy || env.https_proxy || env.HTTP_PROXY || env.HTTPS_PROXY || env.all_proxy || env.ALL_PROXY) {
     const existing = (env.NO_PROXY || env.no_proxy || '').split(',').map((s: string) => s.trim()).filter(Boolean)
     const needed = ['localhost', '127.0.0.1', '::1']
     const toAdd = needed.filter(h => !existing.some(e => e === h || e === '*'))
