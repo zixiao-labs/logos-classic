@@ -125,6 +125,25 @@ const pendingHostRequests = new Map<string, { resolve: (value: unknown) => void;
 let vscodeIpcServer: net.Server | null = null
 let vscodeIpcHandle: string | null = null
 
+type EnvVarEntry = { variable: string; type: number; value: string }
+const extensionEnvVarCollections = new Map<string, EnvVarEntry[]>()
+
+export function getExtensionInjectedEnv(): Record<string, string> {
+  const result: Record<string, string> = {}
+  for (const entries of extensionEnvVarCollections.values()) {
+    for (const { variable, type, value } of entries) {
+      if (type === 1) { // Replace
+        result[variable] = value
+      } else if (type === 2) { // Append
+        result[variable] = (result[variable] ?? '') + value
+      } else if (type === 3) { // Prepend
+        result[variable] = value + (result[variable] ?? '')
+      }
+    }
+  }
+  return result
+}
+
 const STATE_SCHEMA_VERSION = 1
 
 type ExtensionHostMode = 'logos' | 'vscode'
@@ -283,6 +302,18 @@ function handleHostMessage(message: unknown): void {
     visible?: boolean
     alignment?: number
     priority?: number
+    extensionId?: string
+    entries?: EnvVarEntry[]
+  }
+
+  if (typedMessage.type === 'envVarCollection' && typedMessage.extensionId) {
+    const entries = typedMessage.entries ?? []
+    if (entries.length === 0) {
+      extensionEnvVarCollections.delete(typedMessage.extensionId)
+    } else {
+      extensionEnvVarCollections.set(typedMessage.extensionId, entries)
+    }
+    return
   }
 
   if (typedMessage.type === 'ready') {

@@ -6,6 +6,7 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import * as pty from 'node-pty'
 import * as os from 'os'
+import { getExtensionInjectedEnv } from './extensionService'
 
 /** 终端会话接口 */
 interface TerminalSession {
@@ -71,6 +72,23 @@ function getDefaultEnv(): Record<string, string> {
       }
     }
     env.PATH = Array.from(pathSet).join(':')
+  }
+
+  // Apply env vars injected by VS Code extensions via environmentVariableCollection
+  Object.assign(env, getExtensionInjectedEnv())
+
+  // Ensure localhost connections bypass any system HTTP proxy.
+  // Tools like Claude Code CLI connect to localhost services (e.g. IDE WebSocket servers)
+  // and must not be routed through a proxy that can't handle local-to-local forwarding.
+  if (env.http_proxy || env.https_proxy || env.HTTP_PROXY || env.HTTPS_PROXY) {
+    const existing = (env.NO_PROXY || env.no_proxy || '').split(',').map((s: string) => s.trim()).filter(Boolean)
+    const needed = ['localhost', '127.0.0.1', '::1']
+    const toAdd = needed.filter(h => !existing.some(e => e === h || e === '*'))
+    if (toAdd.length > 0) {
+      const merged = [...existing, ...toAdd].join(',')
+      env.NO_PROXY = merged
+      env.no_proxy = merged
+    }
   }
 
   return env

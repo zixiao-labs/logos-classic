@@ -265,6 +265,19 @@ function shouldDropWebviewMessage(handle: string): boolean {
   return false
 }
 
+// Patch process.ppid so that IDE lock files (e.g. from the Claude Code extension)
+// use this extension host process's own PID as the "IDE is running" indicator.
+// In VS Code the lock file's pid is the main VS Code process which stays alive as
+// long as the extension host does. In Logos the extension host can outlive the
+// Electron renderer/main process that spawned it (e.g. during dev-mode hot reload),
+// so process.ppid may point to a dead process even though the MCP server is still
+// listening. Using process.pid instead makes the liveness check reliable.
+try {
+  Object.defineProperty(process, 'ppid', { get: () => process.pid, configurable: true })
+} catch {
+  // ignore if not patchable
+}
+
 // Always use the Logos stub implementation.
 // The VS Code vendor tree approach (loading real VS Code source from vendor/vscode)
 // has been abandoned — it requires checking out and building VS Code, which makes

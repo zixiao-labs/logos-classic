@@ -152,6 +152,49 @@ export class Position {
     this.line = line
     this.character = character
   }
+
+  isEqual(other: Position): boolean {
+    return this.line === other.line && this.character === other.character
+  }
+
+  isBefore(other: Position): boolean {
+    return this.line < other.line || (this.line === other.line && this.character < other.character)
+  }
+
+  isBeforeOrEqual(other: Position): boolean {
+    return this.isBefore(other) || this.isEqual(other)
+  }
+
+  isAfter(other: Position): boolean {
+    return !this.isBeforeOrEqual(other)
+  }
+
+  isAfterOrEqual(other: Position): boolean {
+    return !this.isBefore(other)
+  }
+
+  compareTo(other: Position): number {
+    if (this.line !== other.line) return this.line - other.line
+    return this.character - other.character
+  }
+
+  translate(lineDelta?: number, characterDelta?: number): Position
+  translate(change: { lineDelta?: number; characterDelta?: number }): Position
+  translate(lineDeltaOrChange?: number | { lineDelta?: number; characterDelta?: number }, characterDelta?: number): Position {
+    if (typeof lineDeltaOrChange === 'object') {
+      return new Position(this.line + (lineDeltaOrChange.lineDelta ?? 0), this.character + (lineDeltaOrChange.characterDelta ?? 0))
+    }
+    return new Position(this.line + (lineDeltaOrChange ?? 0), this.character + (characterDelta ?? 0))
+  }
+
+  with(line?: number, character?: number): Position
+  with(change: { line?: number; character?: number }): Position
+  with(lineOrChange?: number | { line?: number; character?: number }, character?: number): Position {
+    if (typeof lineOrChange === 'object') {
+      return new Position(lineOrChange.line ?? this.line, lineOrChange.character ?? this.character)
+    }
+    return new Position(lineOrChange ?? this.line, character ?? this.character)
+  }
 }
 
 /**
@@ -171,6 +214,49 @@ export class Range {
       this.start = new Position(startOrLine as number, endOrChar as number)
       this.end = new Position(endLine || 0, endChar || 0)
     }
+  }
+
+  get isEmpty(): boolean {
+    return this.start.isEqual(this.end)
+  }
+
+  get isSingleLine(): boolean {
+    return this.start.line === this.end.line
+  }
+
+  contains(positionOrRange: Position | Range): boolean {
+    if (positionOrRange instanceof Range) {
+      return this.contains(positionOrRange.start) && this.contains(positionOrRange.end)
+    }
+    return positionOrRange.isAfterOrEqual(this.start) && positionOrRange.isBeforeOrEqual(this.end)
+  }
+
+  isEqual(other: Range): boolean {
+    return this.start.isEqual(other.start) && this.end.isEqual(other.end)
+  }
+
+  intersection(other: Range): Range | undefined {
+    const start = this.start.isAfter(other.start) ? this.start : other.start
+    const end = this.end.isBefore(other.end) ? this.end : other.end
+    if (start.isBeforeOrEqual(end)) {
+      return new Range(start, end)
+    }
+    return undefined
+  }
+
+  union(other: Range): Range {
+    const start = this.start.isBefore(other.start) ? this.start : other.start
+    const end = this.end.isAfter(other.end) ? this.end : other.end
+    return new Range(start, end)
+  }
+
+  with(start?: Position, end?: Position): Range
+  with(change: { start?: Position; end?: Position }): Range
+  with(startOrChange?: Position | { start?: Position; end?: Position }, end?: Position): Range {
+    if (startOrChange instanceof Position || startOrChange === undefined) {
+      return new Range(startOrChange ?? this.start, end ?? this.end)
+    }
+    return new Range(startOrChange.start ?? this.start, startOrChange.end ?? this.end)
   }
 }
 
@@ -198,6 +284,10 @@ export class Selection extends Range {
       this.anchor = new Position(anchorOrLine as number, anchorCharOrActive as number)
       this.active = new Position(activeLine || 0, activeChar || 0)
     }
+  }
+
+  get isReversed(): boolean {
+    return this.anchor.isAfter(this.active)
   }
 }
 
@@ -230,6 +320,7 @@ export interface TextDocument {
  */
 export interface TextEditor {
   document: TextDocument
+  selection: Selection
   selections: Selection[]
   visibleRanges: Range[]
   options: TextEditorOptions
@@ -723,6 +814,7 @@ function createEditorForDocument(document: TextDocument, selection?: Selection):
   const editorSelection = selection ?? new Selection(0, 0, 0, 0)
   return {
     document,
+    selection: editorSelection,
     selections: [editorSelection],
     visibleRanges: [new Range(0, 0, document.lineCount, 0)],
     options: {},
@@ -1558,6 +1650,18 @@ export interface DiagnosticRelatedInformation {
   message: string
 }
 
+export interface DiagnosticCollection {
+  readonly name: string
+  set(uri: Uri, diagnostics: Diagnostic[] | undefined): void
+  delete(uri: Uri): void
+  clear(): void
+  forEach(callback: (uri: Uri, diagnostics: Diagnostic[], collection: DiagnosticCollection) => void): void
+  get(uri: Uri): Diagnostic[] | undefined
+  has(uri: Uri): boolean
+  dispose(): void
+  [Symbol.iterator](): Iterator<[Uri, Diagnostic[]]>
+}
+
 export type Event<T> = (listener: (event: T) => void) => { dispose(): void }
 
 export interface CancellationToken {
@@ -2062,6 +2166,17 @@ export namespace env {
   export const uriScheme = 'logos-extension'
   export const uiKind = 1 as UIKind
   export const isTelemetryEnabled = true
+  export const remoteName: string | undefined = undefined
+  export const machineId = (() => {
+    // Stable per-machine ID derived from hostname
+    const crypto = require('crypto') as typeof import('crypto')
+    const os = require('os') as typeof import('os')
+    return crypto.createHash('sha256').update(os.hostname()).digest('hex').slice(0, 32)
+  })()
+  export const sessionId = (() => {
+    const crypto = require('crypto') as typeof import('crypto')
+    return crypto.randomUUID()
+  })()
   const onDidChangeTelemetryEnabledEmitter = new EventEmitter<boolean>()
   let clipboardText = ''
 
@@ -2700,6 +2815,86 @@ export namespace languages {
   }
 
   // TODO (Phase 2): Add more language providers
+
+  // Diagnostic collection storage
+  const _diagnosticCollections = new Map<string, Map<string, Diagnostic[]>>()
+  const _diagnosticsChangeListeners: Array<(e: { uris: Uri[] }) => void> = []
+
+  function _fireDiagnosticsChange(uris: Uri[]): void {
+    for (const listener of _diagnosticsChangeListeners) {
+      try { listener({ uris }) } catch { /* ignore */ }
+    }
+  }
+
+  export function onDidChangeDiagnostics(listener: (e: { uris: Uri[] }) => void): Disposable {
+    _diagnosticsChangeListeners.push(listener)
+    return new Disposable(() => {
+      const idx = _diagnosticsChangeListeners.indexOf(listener)
+      if (idx >= 0) _diagnosticsChangeListeners.splice(idx, 1)
+    })
+  }
+
+  export function getDiagnostics(resource?: Uri): Diagnostic[] | Array<[Uri, Diagnostic[]]> {
+    if (resource) {
+      for (const collection of _diagnosticCollections.values()) {
+        const diags = collection.get(resource.toString())
+        if (diags) return diags
+      }
+      return []
+    }
+    const result: Array<[Uri, Diagnostic[]]> = []
+    for (const collection of _diagnosticCollections.values()) {
+      for (const [uriStr, diags] of collection.entries()) {
+        result.push([Uri.parse(uriStr), diags])
+      }
+    }
+    return result
+  }
+
+  export function createDiagnosticCollection(name?: string): DiagnosticCollection {
+    const collectionName = name ?? `collection_${Date.now()}`
+    const store = new Map<string, Diagnostic[]>()
+    _diagnosticCollections.set(collectionName, store)
+    const col: DiagnosticCollection = {
+      name: collectionName,
+      set(uri: Uri, diagnostics: Diagnostic[] | undefined): void {
+        const key = uri.toString()
+        if (diagnostics && diagnostics.length > 0) {
+          store.set(key, diagnostics)
+        } else {
+          store.delete(key)
+        }
+        _fireDiagnosticsChange([uri])
+      },
+      delete(uri: Uri): void {
+        store.delete(uri.toString())
+        _fireDiagnosticsChange([uri])
+      },
+      clear(): void {
+        const uris = Array.from(store.keys()).map(s => Uri.parse(s))
+        store.clear()
+        if (uris.length > 0) _fireDiagnosticsChange(uris)
+      },
+      forEach(callback: (uri: Uri, diagnostics: Diagnostic[], collection: DiagnosticCollection) => void): void {
+        store.forEach((diags, uriStr) => callback(Uri.parse(uriStr), diags, col))
+      },
+      get(uri: Uri): Diagnostic[] | undefined {
+        return store.get(uri.toString())
+      },
+      has(uri: Uri): boolean {
+        return store.has(uri.toString())
+      },
+      dispose(): void {
+        store.clear()
+        _diagnosticCollections.delete(collectionName)
+      },
+      [Symbol.iterator](): Iterator<[Uri, Diagnostic[]]> {
+        const entries = Array.from(store.entries()).map(([k, v]): [Uri, Diagnostic[]] => [Uri.parse(k), v])
+        return entries[Symbol.iterator]()
+      }
+    }
+    return col
+  }
 }
 
 export interface CodeActionProviderMetadata {
@@ -2864,8 +3059,10 @@ export function __internalSetSelection(payload: { uri: string; selection: { star
     payload.selection.end.character
   )
   activeTextEditorInternal.selections = [selection]
+  activeTextEditorInternal.selection = selection
   if (window.activeTextEditor) {
     window.activeTextEditor.selections = [selection]
+    window.activeTextEditor.selection = selection
   }
   onDidChangeTextEditorSelectionEmitter.fire({ textEditor: activeTextEditorInternal, selections: [selection] })
 }
@@ -3438,6 +3635,8 @@ export interface ExtensionContext {
   extension: Extension
   asAbsolutePath(relativePath: string): string
   secrets: SecretStorage
+  environmentVariableCollection: EnvironmentVariableCollection
+  globalEnvironmentVariableCollection: EnvironmentVariableCollection
 }
 
 export enum ExtensionMode {
@@ -3469,17 +3668,30 @@ export interface EnvironmentVariableCollection {
   clear(): void
 }
 
-export function createEnvironmentVariableCollection(): EnvironmentVariableCollection {
+export type EnvVarEntry = { variable: string; type: EnvironmentVariableMutatorType; value: string }
+
+export function createEnvironmentVariableCollection(
+  onChange?: (entries: EnvVarEntry[]) => void
+): EnvironmentVariableCollection {
   const store = new Map<string, EnvironmentVariableMutator>()
+
+  function notify() {
+    if (onChange) {
+      const entries: EnvVarEntry[] = []
+      store.forEach((mutator, variable) => entries.push({ variable, type: mutator.type, value: mutator.value }))
+      onChange(entries)
+    }
+  }
+
   const col: EnvironmentVariableCollection = {
     persistent: true,
-    replace(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Replace, value, options: {} }) },
-    append(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Append, value, options: {} }) },
-    prepend(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Prepend, value, options: {} }) },
+    replace(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Replace, value, options: {} }); notify() },
+    append(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Append, value, options: {} }); notify() },
+    prepend(variable, value) { store.set(variable, { type: EnvironmentVariableMutatorType.Prepend, value, options: {} }); notify() },
     get(variable) { return store.get(variable) },
     forEach(callback, thisArg) { store.forEach((mutator, variable) => callback.call(thisArg, variable, mutator, col)) },
-    delete(variable) { store.delete(variable) },
-    clear() { store.clear() }
+    delete(variable) { store.delete(variable); notify() },
+    clear() { store.clear(); notify() }
   }
   return col
 }
