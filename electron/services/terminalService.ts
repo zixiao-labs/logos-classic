@@ -77,10 +77,17 @@ function getDefaultEnv(): Record<string, string> {
   // Apply env vars injected by VS Code extensions via environmentVariableCollection
   Object.assign(env, getExtensionInjectedEnv())
 
-  // Ensure localhost connections bypass any system HTTP proxy.
-  // Tools like Claude Code CLI connect to localhost services (e.g. IDE WebSocket servers)
-  // and must not be routed through a proxy that can't handle local-to-local forwarding.
-  if (env.http_proxy || env.https_proxy || env.HTTP_PROXY || env.HTTPS_PROXY || env.all_proxy || env.ALL_PROXY) {
+  // Always ensure localhost connections bypass any system HTTP proxy.
+  // Tools like Claude Code CLI connect to ws://127.0.0.1:{port} to reach the IDE
+  // WebSocket server. When a proxy is active (http_proxy, all_proxy, etc.) the
+  // proxy-aware HTTP client inside the CLI routes that request through the proxy,
+  // which cannot forward local-to-local traffic (or rejects loopback targets for
+  // security). We inject NO_PROXY unconditionally rather than only when we can
+  // detect a proxy in process.env, because the user's shell init files (.zshrc /
+  // .bashrc) may source proxy settings *after* the PTY inherits this initial env —
+  // making runtime detection unreliable. The unconditional injection is harmless
+  // when no proxy is active and ensures the bypass survives shell init.
+  {
     const existing = (env.NO_PROXY || env.no_proxy || '').split(',').map((s: string) => s.trim()).filter(Boolean)
     const needed = ['localhost', '127.0.0.1', '::1']
     const toAdd = needed.filter(h => !existing.some(e => e === h || e === '*'))
