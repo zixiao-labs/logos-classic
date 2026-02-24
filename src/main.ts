@@ -135,9 +135,15 @@ const decodeFileUri = (value: string) => {
 
 const loadContentForUri = async (value: string) => {
   const cleaned = value.trim()
+  if (!cleaned) return ''
   if (!cleaned.includes('://') || cleaned.startsWith('file://')) {
     const path = decodeFileUri(cleaned)
-    return await window.electronAPI.fileSystem.readFile(path)
+    if (!path) return ''
+    try {
+      return await window.electronAPI.fileSystem.readFile(path)
+    } catch {
+      return ''
+    }
   }
   if (window.electronAPI?.extensions?.provideTextDocumentContent) {
     const content = await window.electronAPI.extensions.provideTextDocumentContent({ uri: cleaned })
@@ -215,6 +221,29 @@ type WorkspaceEditEntry = {
   }>
 }
 
+function applyTextEdits(content: string, edits: WorkspaceEditEntry['edits']): string {
+  const lines = content.split('\n')
+  const getOffset = (line: number, character: number): number => {
+    let offset = 0
+    for (let i = 0; i < Math.min(line, lines.length); i++) {
+      offset += lines[i].length + 1
+    }
+    return offset + Math.min(character, (lines[line] ?? '').length)
+  }
+  const sorted = [...edits].sort((a, b) =>
+    b.range.start.line !== a.range.start.line
+      ? b.range.start.line - a.range.start.line
+      : b.range.start.character - a.range.start.character
+  )
+  let result = content
+  for (const edit of sorted) {
+    const start = getOffset(edit.range.start.line, edit.range.start.character)
+    const end = getOffset(edit.range.end.line, edit.range.end.character)
+    result = result.slice(0, start) + edit.newText + result.slice(end)
+  }
+  return result
+}
+
 // Expose a handler for extension-driven workspace edits (used by workspace.applyEdit)
 ;(window as any).__logosApplyWorkspaceEdit = async (edit: { edits: WorkspaceEditEntry[] }): Promise<boolean> => {
   if (!edit?.edits?.length) {
@@ -227,21 +256,31 @@ type WorkspaceEditEntry = {
     }
     const uri = entry.uri.startsWith('file://') ? monaco.Uri.parse(entry.uri) : monaco.Uri.file(entry.uri)
     const model = monaco.editor.getModel(uri)
-    if (!model) {
-      continue
-    }
-    const monacoEdits = entry.edits.map(e => ({
-      range: new monaco.Range(
-        e.range.start.line + 1,
-        e.range.start.character + 1,
-        e.range.end.line + 1,
-        e.range.end.character + 1
-      ),
-      text: e.newText
-    }))
-    if (monacoEdits.length > 0) {
-      model.pushEditOperations([], monacoEdits, () => null)
-      applied = true
+    if (model) {
+      const monacoEdits = entry.edits.map(e => ({
+        range: new monaco.Range(
+          e.range.start.line + 1,
+          e.range.start.character + 1,
+          e.range.end.line + 1,
+          e.range.end.character + 1
+        ),
+        text: e.newText
+      }))
+      if (monacoEdits.length > 0) {
+        model.pushEditOperations([], monacoEdits, () => null)
+        applied = true
+      }
+    } else {
+      // File not open in Monaco — apply edits directly to disk
+      try {
+        const filePath = uri.fsPath
+        const current = await window.electronAPI.fileSystem.readFile(filePath)
+        const updated = applyTextEdits(current, entry.edits)
+        await window.electronAPI.fileSystem.writeFile(filePath, updated)
+        applied = true
+      } catch {
+        // Skip this entry if the file cannot be read or written
+      }
     }
   }
   return applied
