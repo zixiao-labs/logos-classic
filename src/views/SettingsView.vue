@@ -5,11 +5,15 @@
  */
 
 import { computed, ref, onBeforeUnmount } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useSettingsStore } from '@/stores/settings'
 import { useThemeStore } from '@/stores/theme'
 import { useEditorStore } from '@/stores/editor'
 import { useNotificationStore } from '@/stores/notification'
 import type { CICDProvider } from '@/types/settings'
+import { i18n } from '@/i18n'
+
+const { t } = useI18n()
 
 // 导入图标
 import '@mdui/icons/dark-mode.js'
@@ -91,9 +95,23 @@ const autoSave = computed({
   set: (value: boolean) => settingsStore.updateEditor({ autoSave: value })
 })
 
+// 语言设置
+const language = computed({
+  get: () => settingsStore.language,
+  set: (value: 'system' | 'zh-CN' | 'en-US') => {
+    settingsStore.setLanguage(value)
+    if (value === 'system') {
+      const systemLang = navigator.language || 'zh-CN'
+      i18n.global.locale.value = systemLang.startsWith('en') ? 'en-US' : 'zh-CN'
+    } else {
+      i18n.global.locale.value = value
+    }
+  }
+})
+
 const clearRecentFiles = () => {
   editorStore.clearRecentFiles()
-  notificationStore.success('已清除最近文件')
+  notificationStore.success(t('notification.clearedRecentFiles'))
 }
 
 const colorTheme = computed({
@@ -229,9 +247,9 @@ async function copyDeviceFlowCode() {
   if (!deviceFlowInfo.value?.userCode) return
   try {
     await navigator.clipboard.writeText(deviceFlowInfo.value.userCode)
-    deviceFlowMessage.value = '验证码已复制到剪贴板。'
+    deviceFlowMessage.value = t('notification.copiedToClipboard')
   } catch (error) {
-    deviceFlowMessage.value = '复制失败，请手动复制验证码。'
+    deviceFlowMessage.value = t('notification.copyFailed')
   }
 }
 
@@ -259,7 +277,7 @@ async function pollGitHubDeviceFlow() {
     switch (result.status) {
       case 'authorized':
         deviceFlowStatus.value = 'authorized'
-        deviceFlowMessage.value = 'GitHub 已授权，Token 已保存。'
+        deviceFlowMessage.value = t('notification.githubAuthorized')
         if (result.accessToken) {
           settingsStore.setGitHubToken(result.accessToken)
         }
@@ -358,16 +376,33 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="settings-view">
-    <h1>设置</h1>
+    <h1>{{ t('settings.title') }}</h1>
 
-    <!-- 外观设置 -->
+    <!-- 语言设置 -->
     <mdui-card variant="outlined" class="settings-section">
-      <h2>外观</h2>
+      <h2>{{ t('settings.language') }}</h2>
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">深色模式</span>
-          <span class="setting-description">使用深色主题</span>
+          <span class="setting-label">{{ t('settings.language') }}</span>
+          <span class="setting-description">{{ t('settings.languageDesc') }}</span>
+        </div>
+        <mdui-select :value="language" @change="(e: any) => language = e.target.value">
+          <mdui-menu-item value="system">{{ t('settings.languageSystem') }}</mdui-menu-item>
+          <mdui-menu-item value="zh-CN">中文（简体）</mdui-menu-item>
+          <mdui-menu-item value="en-US">English</mdui-menu-item>
+        </mdui-select>
+      </div>
+    </mdui-card>
+
+    <!-- 外观设置 -->
+    <mdui-card variant="outlined" class="settings-section">
+      <h2>{{ t('settings.appearance') }}</h2>
+
+      <div class="setting-item">
+        <div class="setting-info">
+          <span class="setting-label">{{ t('settings.darkMode') }}</span>
+          <span class="setting-description">{{ t('settings.darkModeDesc') }}</span>
         </div>
         <mdui-switch :checked="darkMode" @change="darkMode = !darkMode"></mdui-switch>
       </div>
@@ -376,8 +411,8 @@ onBeforeUnmount(() => {
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">颜色主题</span>
-          <span class="setting-description">选择编辑器配色方案</span>
+          <span class="setting-label">{{ t('settings.colorTheme') }}</span>
+          <span class="setting-description">{{ t('settings.colorThemeDesc') }}</span>
         </div>
         <mdui-select :value="colorTheme" @change="(e: any) => colorTheme = e.target.value">
           <mdui-menu-item
@@ -395,13 +430,13 @@ onBeforeUnmount(() => {
     <mdui-card variant="outlined" class="settings-section">
       <h2>
         <mdui-icon-palette style="vertical-align: middle; margin-right: 8px;"></mdui-icon-palette>
-        个性化
+        {{ t('settings.personalization') }}
       </h2>
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">主题色</span>
-          <span class="setting-description">自定义应用的主题颜色</span>
+          <span class="setting-label">{{ t('settings.themeColor') }}</span>
+          <span class="setting-description">{{ t('settings.themeColorDesc') }}</span>
         </div>
         <div class="color-picker-row">
           <input
@@ -425,8 +460,8 @@ onBeforeUnmount(() => {
 
       <div class="setting-item-vertical">
         <div class="setting-info">
-          <span class="setting-label">从壁纸中提取颜色</span>
-          <span class="setting-description">选择一张壁纸，自动提取主色调作为主题色</span>
+          <span class="setting-label">{{ t('settings.extractColor') }}</span>
+          <span class="setting-description">{{ t('settings.extractColorDesc') }}</span>
         </div>
         <div class="wallpaper-grid">
           <div
@@ -451,28 +486,28 @@ onBeforeUnmount(() => {
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">重置配色</span>
-          <span class="setting-description">恢复到默认配色方案</span>
+          <span class="setting-label">{{ t('settings.resetColor') }}</span>
+          <span class="setting-description">{{ t('settings.resetColorDesc') }}</span>
         </div>
         <mdui-button variant="outlined" @click="resetColorScheme">
           <mdui-icon-refresh slot="icon"></mdui-icon-refresh>
-          恢复默认
+          {{ t('settings.restoreDefault') }}
         </mdui-button>
       </div>
 
       <div v-if="themeStore.customColor" class="current-color-info">
-        <p>当前主题色：<span class="color-preview" :style="{ backgroundColor: themeStore.customColor }"></span> {{ themeStore.customColor }}</p>
+        <p>{{ t('settings.currentThemeColor') }}<span class="color-preview" :style="{ backgroundColor: themeStore.customColor }"></span> {{ themeStore.customColor }}</p>
       </div>
     </mdui-card>
 
     <!-- 编辑器设置 -->
     <mdui-card variant="outlined" class="settings-section">
-      <h2>编辑器</h2>
+      <h2>{{ t('settings.editor') }}</h2>
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">字体大小</span>
-          <span class="setting-description">编辑器字体大小 ({{ fontSize }}px)</span>
+          <span class="setting-label">{{ t('settings.fontSize') }}</span>
+          <span class="setting-description">{{ t('settings.fontSize') }} ({{ fontSize }}px)</span>
         </div>
         <mdui-slider
           :value="fontSize"
@@ -488,8 +523,8 @@ onBeforeUnmount(() => {
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">Tab 大小</span>
-          <span class="setting-description">缩进空格数</span>
+          <span class="setting-label">{{ t('settings.tabSize') }}</span>
+          <span class="setting-description">{{ t('settings.tabSizeDesc') }}</span>
         </div>
         <mdui-segmented-button-group :value="String(tabSize)" @change="(e: any) => tabSize = Number(e.target.value)">
           <mdui-segmented-button value="2">2</mdui-segmented-button>
@@ -502,8 +537,8 @@ onBeforeUnmount(() => {
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">自动换行</span>
-          <span class="setting-description">长行自动折行显示</span>
+          <span class="setting-label">{{ t('settings.wordWrap') }}</span>
+          <span class="setting-description">{{ t('settings.wordWrapDesc') }}</span>
         </div>
         <mdui-switch :checked="wordWrap" @change="wordWrap = !wordWrap"></mdui-switch>
       </div>
@@ -512,8 +547,8 @@ onBeforeUnmount(() => {
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">迷你地图</span>
-          <span class="setting-description">显示代码缩略图</span>
+          <span class="setting-label">{{ t('settings.minimap') }}</span>
+          <span class="setting-description">{{ t('settings.minimapDesc') }}</span>
         </div>
         <mdui-switch :checked="minimap" @change="minimap = !minimap"></mdui-switch>
       </div>
@@ -522,8 +557,8 @@ onBeforeUnmount(() => {
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">自动保存</span>
-          <span class="setting-description">失去焦点时自动保存</span>
+          <span class="setting-label">{{ t('settings.autoSave') }}</span>
+          <span class="setting-description">{{ t('settings.autoSaveDesc') }}</span>
         </div>
         <mdui-switch :checked="autoSave" @change="autoSave = !autoSave"></mdui-switch>
       </div>
@@ -532,23 +567,23 @@ onBeforeUnmount(() => {
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">最近文件</span>
-          <span class="setting-description">清除最近打开的文件记录</span>
+          <span class="setting-label">{{ t('settings.recentFiles') }}</span>
+          <span class="setting-description">{{ t('settings.recentFilesDesc') }}</span>
         </div>
         <mdui-button variant="outlined" @click="clearRecentFiles">
-          清除最近文件
+          {{ t('settings.clearRecentFiles') }}
         </mdui-button>
       </div>
     </mdui-card>
 
     <!-- DevOps 设置 -->
     <mdui-card variant="outlined" class="settings-section">
-      <h2>DevOps / CI/CD</h2>
+      <h2>{{ t('settings.devops') }}</h2>
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">CI/CD 平台</span>
-          <span class="setting-description">选择持续集成平台</span>
+          <span class="setting-label">{{ t('settings.cicdPlatform') }}</span>
+          <span class="setting-description">{{ t('settings.cicdPlatformDesc') }}</span>
         </div>
         <mdui-select :value="cicdProvider" @change="(e: any) => cicdProvider = e.target.value">
           <mdui-menu-item
@@ -580,8 +615,8 @@ onBeforeUnmount(() => {
         <mdui-divider></mdui-divider>
         <div class="setting-item-vertical">
           <div class="setting-info">
-            <span class="setting-label">GitHub 设备登录</span>
-            <span class="setting-description">通过 Device Flow 授权并自动保存 Token</span>
+            <span class="setting-label">{{ t('settings.githubDeviceLogin') }}</span>
+            <span class="setting-description">{{ t('settings.githubDeviceLoginDesc') }}</span>
           </div>
           <div class="device-flow-actions">
             <mdui-button
@@ -590,33 +625,33 @@ onBeforeUnmount(() => {
               :disabled="deviceFlowBusy || !githubOAuthClientId"
               @click="startGitHubDeviceFlow"
             >
-              开始设备登录
+              {{ t('settings.startDeviceLogin') }}
             </mdui-button>
             <mdui-button
               variant="text"
               :disabled="deviceFlowBusy || !deviceFlowInfo"
               @click="cancelDeviceFlow"
             >
-              取消
+              {{ t('settings.cancel') }}
             </mdui-button>
           </div>
           <div v-if="deviceFlowInfo" class="device-flow-panel">
             <div class="device-flow-row">
-              <span class="device-flow-label">验证码</span>
+              <span class="device-flow-label">{{ t('settings.verificationCode') }}</span>
               <code class="device-flow-code">{{ deviceFlowInfo.userCode }}</code>
               <mdui-button variant="text" @click="copyDeviceFlowCode">
-                复制
+                {{ t('settings.copyCode') }}
               </mdui-button>
             </div>
             <div class="device-flow-row">
-              <span class="device-flow-label">验证地址</span>
+              <span class="device-flow-label">{{ t('settings.verificationUrl') }}</span>
               <span class="device-flow-url">{{ deviceFlowInfo.verificationUri }}</span>
               <mdui-button variant="text" @click="openDeviceFlowVerification">
-                打开
+                {{ t('settings.openBrowser') }}
               </mdui-button>
             </div>
             <div class="device-flow-hint">
-              在浏览器输入验证码完成授权，完成后会自动填充 Token。
+              {{ t('settings.deviceLoginHint') }}
             </div>
           </div>
           <div v-if="deviceFlowMessage" class="device-flow-message" :data-status="deviceFlowStatus">
@@ -676,8 +711,8 @@ onBeforeUnmount(() => {
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">构建通知</span>
-          <span class="setting-description">流水线完成时通知</span>
+          <span class="setting-label">{{ t('settings.buildNotifications') }}</span>
+          <span class="setting-description">{{ t('settings.buildNotificationsDesc') }}</span>
         </div>
         <mdui-switch :checked="buildNotifications" @change="buildNotifications = !buildNotifications"></mdui-switch>
       </div>
@@ -686,8 +721,8 @@ onBeforeUnmount(() => {
       <mdui-divider></mdui-divider>
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">Slack Webhook URL</span>
-          <span class="setting-description">用于发送构建通知到 Slack (可选)</span>
+          <span class="setting-label">{{ t('settings.slackWebhook') }}</span>
+          <span class="setting-description">{{ t('settings.slackWebhookDesc') }}</span>
         </div>
         <mdui-text-field
           :value="slackWebhookUrl"
@@ -700,32 +735,32 @@ onBeforeUnmount(() => {
 
     <!-- 隐私设置 -->
     <mdui-card variant="outlined" class="settings-section">
-      <h2>隐私</h2>
+      <h2>{{ t('settings.privacy') }}</h2>
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="setting-label">发送错误报告</span>
-          <span class="setting-description">帮助我们改进 Logos，发送匿名错误报告</span>
+          <span class="setting-label">{{ t('settings.errorReporting') }}</span>
+          <span class="setting-description">{{ t('settings.errorReportingDesc') }}</span>
         </div>
         <mdui-switch :checked="telemetryEnabled" @change="telemetryEnabled = !telemetryEnabled"></mdui-switch>
       </div>
 
       <div class="telemetry-info">
-        <p>我们收集的信息仅包括：应用崩溃和错误信息、系统平台信息、应用版本号。</p>
-        <p>我们不会收集您的代码内容、文件路径或任何个人身份信息。</p>
+        <p>{{ t('settings.telemetryInfo1') }}</p>
+        <p>{{ t('settings.telemetryInfo2') }}</p>
       </div>
     </mdui-card>
 
     <!-- 关于 -->
     <mdui-card variant="outlined" class="settings-section about-section">
-      <h2>关于</h2>
+      <h2>{{ t('settings.about') }}</h2>
       <div class="about-content">
         <div class="about-logo">
           <span class="logo-text">Logos</span>
         </div>
         <div class="about-info">
-          <p class="version">版本 {{ appVersion }}</p>
-          <p class="copyright">© 2025～2026 Zixiao System</p>
+          <p class="version">{{ t('settings.version', { version: appVersion }) }}</p>
+          <p class="copyright">{{ t('settings.copyright') }}</p>
         </div>
       </div>
     </mdui-card>

@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import * as Sentry from '@sentry/electron/renderer'
 import App from './App.vue'
 import router from './router'
+import { i18n } from '@/i18n'
 
 // MDUI 样式和组件
 import 'mdui/mdui.css'
@@ -106,6 +107,7 @@ const pinia = createPinia()
 
 app.use(pinia)
 app.use(router)
+app.use(i18n)
 
 // 初始化主题
 const themeStore = useThemeStore(pinia)
@@ -114,6 +116,22 @@ themeStore.initTheme()
 // 初始化设置
 const settingsStore = useSettingsStore(pinia)
 settingsStore.init()
+
+// 根据设置更新 i18n locale
+{
+  const lang = settingsStore.language
+  if (lang && lang !== 'system') {
+    i18n.global.locale.value = lang as 'zh-CN' | 'en-US'
+  } else {
+    // 跟随系统
+    const systemLang = navigator.language || 'zh-CN'
+    if (systemLang.startsWith('en')) {
+      i18n.global.locale.value = 'en-US'
+    } else {
+      i18n.global.locale.value = 'zh-CN'
+    }
+  }
+}
 
 const notificationStore = useNotificationStore(pinia)
 const editorStore = useEditorStore(pinia)

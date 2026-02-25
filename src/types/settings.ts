@@ -67,6 +67,8 @@ export interface AppSettings {
   telemetry: TelemetrySettings
   /** LSP 设置 */
   lsp: LSPSettings
+  /** 界面语言 */
+  language: 'system' | 'zh-CN' | 'en-US'
 }
 
 /** 默认编辑器设置 */
@@ -102,12 +104,16 @@ export const DEFAULT_LSP_SETTINGS: LSPSettings = {
   mode: 'smart'
 }
 
+/** 默认语言设置 */
+export const DEFAULT_LANGUAGE: 'system' | 'zh-CN' | 'en-US' = 'system'
+
 /** 默认应用设置 */
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   editor: DEFAULT_EDITOR_SETTINGS,
   devops: DEFAULT_DEVOPS_SETTINGS,
   telemetry: DEFAULT_TELEMETRY_SETTINGS,
-  lsp: DEFAULT_LSP_SETTINGS
+  lsp: DEFAULT_LSP_SETTINGS,
+  language: DEFAULT_LANGUAGE
 }
 
 /**
