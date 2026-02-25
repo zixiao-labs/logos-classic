@@ -35,6 +35,7 @@ export class DiagnosticsManager {
   clearDiagnostics(model: monaco.editor.ITextModel): void {
     this.markers.delete(model.uri.toString())
     monaco.editor.setModelMarkers(model, 'intelligence', [])
+    monaco.editor.setModelMarkers(model, 'lsp', [])
   }
 
   /**
