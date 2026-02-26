@@ -1,0 +1,5 @@
+export { default as ExtractVariableDialog } from './ExtractVariableDialog.vue'
+export { default as ExtractMethodDialog } from './ExtractMethodDialog.vue'
+export { default as RenameDialog } from './RenameDialog.vue'
+export { default as RefactorPreviewPanel } from './RefactorPreviewPanel.vue'
+export { default as RefactorMenu } from './RefactorMenu.vue'

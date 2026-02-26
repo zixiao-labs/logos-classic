@@ -107,6 +107,9 @@ export const useSettingsStore = defineStore('settings', {
               this.lsp.mode = 'smart'
             }
           }
+          if (parsed.language && ['system', 'zh-CN', 'en-US'].includes(parsed.language)) {
+            this.language = parsed.language as 'system' | 'zh-CN' | 'en-US'
+          }
         }
       } catch (error) {
         console.error('Failed to load settings:', error)
@@ -124,7 +127,8 @@ export const useSettingsStore = defineStore('settings', {
           editor: this.editor,
           devops: this.devops,
           telemetry: this.telemetry,
-          lsp: this.lsp
+          lsp: this.lsp,
+          language: this.language
         }
         localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings))
       } catch (error) {
@@ -256,6 +260,14 @@ export const useSettingsStore = defineStore('settings', {
      */
     updateLSP(settings: Partial<LSPSettings>) {
       this.lsp = { ...this.lsp, ...settings }
+      this.save()
+    },
+
+    /**
+     * 设置界面语言
+     */
+    setLanguage(lang: 'system' | 'zh-CN' | 'en-US') {
+      this.language = lang
       this.save()
     }
   }

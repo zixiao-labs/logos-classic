@@ -19,6 +19,7 @@ import { InlineBlameProvider, injectBlameStyles, BlameHoverCard, FileHistoryPane
 import { registerDebugHoverProvider, disposeDebugHoverProvider } from '@/services/debug/debugHoverProvider'
 import { BreakpointInlineWidget, type BreakpointEditMode } from '@/services/debug/BreakpointInlineWidget'
 import { computeInlineValues } from '@/services/debug/inlineValuesProvider'
+import { ExtractVariableDialog, ExtractMethodDialog, RenameDialog, RefactorPreviewPanel } from '@/components/Refactor'
 
 // 初始化自定义语言支持（Vue, JSX, TSX）
 initializeMonacoLanguages()
@@ -125,6 +126,61 @@ let blameTimer: ReturnType<typeof setTimeout> | null = null
 
 // 文件历史面板显示状态
 const showFileHistoryPanel = ref(false)
+
+// ============ 重构对话框状态 ============
+
+import type { Position as RefactorPosition, Range as RefactorRange, WorkspaceEdit as RefactorWorkspaceEdit } from '@/types/intelligence'
+
+const showExtractVariableDialog = ref(false)
+const showExtractMethodDialog = ref(false)
+const showRenameDialog = ref(false)
+const showRefactorPreview = ref(false)
+
+const refactorFilePath = ref('')
+const refactorRange = ref<RefactorRange>({ start: { line: 0, column: 0 }, end: { line: 0, column: 0 } })
+const refactorSelectedText = ref('')
+const refactorCurrentName = ref('')
+const refactorPosition = ref<RefactorPosition>({ line: 0, column: 0 })
+const refactorPreviewTitle = ref('')
+const refactorPreviewEdit = ref<RefactorWorkspaceEdit | null>(null)
+
+// 应用 WorkspaceEdit 到 Monaco 模型
+function applyWorkspaceEdit(edit: RefactorWorkspaceEdit) {
+  for (const [filePath, edits] of Object.entries(edit.changes)) {
+    const uri = monaco.Uri.file(filePath)
+    const model = monaco.editor.getModel(uri)
+    if (model) {
+      model.pushEditOperations([], edits.map(e => ({
+        range: new monaco.Range(
+          e.range.start.line + 1,
+          e.range.start.column + 1,
+          e.range.end.line + 1,
+          e.range.end.column + 1
+        ),
+        text: e.newText
+      })), () => null)
+    }
+  }
+}
+
+// 处理提取变量/方法结果
+function handleExtracted(edit: RefactorWorkspaceEdit) {
+  refactorPreviewEdit.value = edit
+  refactorPreviewTitle.value = '提取重构预览'
+  showRefactorPreview.value = true
+}
+
+// 处理重命名结果
+function handleRenamed(edit: RefactorWorkspaceEdit) {
+  refactorPreviewEdit.value = edit
+  refactorPreviewTitle.value = '重命名预览'
+  showRefactorPreview.value = true
+}
+
+// 应用预览面板选择的编辑
+function handlePreviewApply(edit: RefactorWorkspaceEdit) {
+  applyWorkspaceEdit(edit)
+}
 
 // 当前活动标签页
 const activeTab = computed(() => editorStore.activeTab)
@@ -509,6 +565,71 @@ function registerRefactorContextMenuActions(editorInstance: monaco.editor.IStand
     run: () => {
       // 触发 Monaco 的 Code Action 菜单，并偏向 refactor 类别
       editorInstance.trigger('keyboard', 'editor.action.codeAction', { kind: 'refactor' })
+    }
+  })
+
+  // 提取变量
+  editorInstance.addAction({
+    id: 'logos.extractVariable',
+    label: '提取变量...',
+    contextMenuGroupId: 'refactor',
+    contextMenuOrder: 1,
+    keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.KeyV],
+    run: () => {
+      const selection = editorInstance.getSelection()
+      const tab = activeTab.value
+      if (!selection || !tab) return
+      const selectedText = editorInstance.getModel()?.getValueInRange(selection) || ''
+      if (!selectedText.trim()) return
+      refactorFilePath.value = tab.path
+      refactorRange.value = {
+        start: { line: selection.startLineNumber - 1, column: selection.startColumn - 1 },
+        end: { line: selection.endLineNumber - 1, column: selection.endColumn - 1 }
+      }
+      refactorSelectedText.value = selectedText
+      showExtractVariableDialog.value = true
+    }
+  })
+
+  // 提取方法
+  editorInstance.addAction({
+    id: 'logos.extractMethod',
+    label: '提取方法...',
+    contextMenuGroupId: 'refactor',
+    contextMenuOrder: 2,
+    keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.KeyM],
+    run: () => {
+      const selection = editorInstance.getSelection()
+      const tab = activeTab.value
+      if (!selection || !tab) return
+      const selectedText = editorInstance.getModel()?.getValueInRange(selection) || ''
+      if (!selectedText.trim()) return
+      refactorFilePath.value = tab.path
+      refactorRange.value = {
+        start: { line: selection.startLineNumber - 1, column: selection.startColumn - 1 },
+        end: { line: selection.endLineNumber - 1, column: selection.endColumn - 1 }
+      }
+      refactorSelectedText.value = selectedText
+      showExtractMethodDialog.value = true
+    }
+  })
+
+  // 重命名符号
+  editorInstance.addAction({
+    id: 'logos.renameSymbol',
+    label: '重命名符号...',
+    contextMenuGroupId: 'refactor',
+    contextMenuOrder: 3,
+    keybindings: [monaco.KeyCode.F2],
+    run: () => {
+      const position = editorInstance.getPosition()
+      const tab = activeTab.value
+      if (!position || !tab) return
+      const word = editorInstance.getModel()?.getWordAtPosition(position)
+      refactorFilePath.value = tab.path
+      refactorPosition.value = { line: position.lineNumber - 1, column: position.column - 1 }
+      refactorCurrentName.value = word?.word || ''
+      showRenameDialog.value = true
     }
   })
 }
@@ -1203,6 +1324,39 @@ onUnmounted(() => {
       @view-commit="(hash) => console.log('View commit:', hash)"
       @view-file-history="() => console.log('View file history')"
       @copy-hash="(hash) => console.log('Copied hash:', hash)"
+    />
+
+    <!-- 重构对话框 -->
+    <ExtractVariableDialog
+      v-model="showExtractVariableDialog"
+      :file-path="refactorFilePath"
+      :range="refactorRange"
+      :selected-text="refactorSelectedText"
+      @extracted="handleExtracted"
+    />
+
+    <ExtractMethodDialog
+      v-model="showExtractMethodDialog"
+      :file-path="refactorFilePath"
+      :range="refactorRange"
+      :selected-text="refactorSelectedText"
+      @extracted="handleExtracted"
+    />
+
+    <RenameDialog
+      v-model="showRenameDialog"
+      :file-path="refactorFilePath"
+      :position="refactorPosition"
+      :current-name="refactorCurrentName"
+      @renamed="handleRenamed"
+    />
+
+    <RefactorPreviewPanel
+      v-model="showRefactorPreview"
+      :workspace-edit="refactorPreviewEdit"
+      :title="refactorPreviewTitle"
+      @apply="handlePreviewApply"
+      @cancel="refactorPreviewEdit = null"
     />
   </div>
 </template>

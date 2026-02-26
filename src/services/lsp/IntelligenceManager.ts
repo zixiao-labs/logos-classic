@@ -526,9 +526,11 @@ export class IntelligenceManager {
       window.electronAPI.intelligence.syncFile(filePath, content, newVersion)
     }
 
-    // LSP 协作：同步内容用于诊断补充
-    const lspClient = getLSPClientService()
-    void lspClient.updateDocument(filePath, content)
+    // LSP 协作：仅对非原生语言（非 TS/JS）同步，避免与 IPC 服务产生冲突诊断
+    if (!this.isNativeLanguage(filePath)) {
+      const lspClient = getLSPClientService()
+      void lspClient.updateDocument(filePath, content)
+    }
   }
 
   /**
@@ -544,11 +546,13 @@ export class IntelligenceManager {
       daemonService.openDocument(filePath, content, languageId)
     }
 
-    // LSP 协作：打开文档以获取诊断
-    const ext = filePath.substring(filePath.lastIndexOf('.'))
-    const languageId = EXT_TO_LANGUAGE[ext] || 'plaintext'
-    const lspClient = getLSPClientService()
-    void lspClient.openDocument(filePath, content, languageId)
+    // LSP 协作：仅对非原生语言（非 TS/JS）打开，避免与 IPC 服务产生冲突诊断
+    if (!this.isNativeLanguage(filePath)) {
+      const ext = filePath.substring(filePath.lastIndexOf('.'))
+      const languageId = EXT_TO_LANGUAGE[ext] || 'plaintext'
+      const lspClient = getLSPClientService()
+      void lspClient.openDocument(filePath, content, languageId)
+    }
   }
 
   /**
@@ -566,9 +570,11 @@ export class IntelligenceManager {
       window.electronAPI.intelligence.closeFile(filePath)
     }
 
-    // LSP 协作
-    const lspClient = getLSPClientService()
-    void lspClient.closeDocument(filePath)
+    // LSP 协作：仅对非原生语言关闭
+    if (!this.isNativeLanguage(filePath)) {
+      const lspClient = getLSPClientService()
+      void lspClient.closeDocument(filePath)
+    }
   }
 
   /**

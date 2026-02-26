@@ -281,7 +281,7 @@ class TypeScriptLanguageService {
 
   private scanProjectFilesWithProgress(): void {
     this.indexingStartTime = Date.now()
-    const extensions = ['.ts', '.tsx', '.js', '.jsx', '.vue']
+    const extensions = ['.ts', '.tsx', '.js', '.jsx']
     const ignoreDirs = ['node_modules', '.git', 'dist', 'build', '.next', '.nuxt']
 
     // 第一遍：收集所有文件路径
