@@ -100,3 +100,5 @@ release/
 .env
 
 /.xwin-cache/
+
+/.claude/
