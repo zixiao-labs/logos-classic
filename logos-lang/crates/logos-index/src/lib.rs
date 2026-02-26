@@ -22,6 +22,7 @@ pub use comments::{CommentScanner, ScannerConfig, TodoIndex, TodoItem, TodoKind}
 pub use c_adapter::CAdapter;
 pub use cpp_adapter::CppAdapter;
 pub use go_adapter::GoAdapter;
+pub use incremental::IncrementalIndexer;
 pub use indexer::{IndexingStats, ProjectIndexer};
 pub use java_adapter::JavaAdapter;
 pub use python_adapter::PythonAdapter;

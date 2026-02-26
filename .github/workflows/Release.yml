@@ -182,6 +182,107 @@ jobs:
           echo "Release v${VERSION} published!"
 
   # ============================================
+  # Generate delta packages for incremental updates
+  # ============================================
+  generate-deltas:
+    name: Generate Delta Packages
+    needs: [build, publish-release]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install bsdiff
+        run: sudo apt-get install -y bsdiff
+
+      - name: Download current build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-linux
+          path: artifacts/linux
+
+      - name: Download darwin artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-darwin
+          path: artifacts/darwin
+
+      - name: Download win32 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-win32
+          path: artifacts/win32
+
+      - name: Generate delta packages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          # Get last 2 non-draft release tags (excluding current version)
+          PREV_TAGS=$(gh release list --limit 10 --json tagName,isDraft \
+            --jq '.[] | select(.isDraft == false) | .tagName' \
+            | grep -v "^v${VERSION}$" | head -2 || true)
+
+          if [ -z "$PREV_TAGS" ]; then
+            echo "No previous releases found, skipping delta generation"
+            exit 0
+          fi
+
+          mkdir -p deltas
+          MANIFEST_ENTRIES="[]"
+
+          for PREV_TAG in $PREV_TAGS; do
+            PREV_VERSION="${PREV_TAG#v}"
+            echo "Generating deltas from ${PREV_VERSION} to ${VERSION}"
+
+            mkdir -p "prev/${PREV_VERSION}"
+            gh release download "$PREV_TAG" --dir "prev/${PREV_VERSION}" 2>/dev/null || continue
+
+            # Platform pairs: prev_pattern -> curr_dir -> suffix
+            declare -A PLATFORM_MAP
+            PLATFORM_MAP["*.AppImage"]="artifacts/linux linux-x64"
+            PLATFORM_MAP["*arm64*.dmg"]="artifacts/darwin darwin-arm64"
+            PLATFORM_MAP["*x64*.dmg"]="artifacts/darwin darwin-x64"
+            PLATFORM_MAP["*Setup*.exe"]="artifacts/win32 win32-x64"
+
+            for PATTERN in "${!PLATFORM_MAP[@]}"; do
+              INFO="${PLATFORM_MAP[$PATTERN]}"
+              CURR_DIR="${INFO%% *}"
+              SUFFIX="${INFO##* }"
+
+              PREV_FILE=$(find "prev/${PREV_VERSION}" -name "$PATTERN" | head -1)
+              CURR_FILE=$(find "$CURR_DIR" -name "$PATTERN" | head -1)
+
+              if [ -z "$PREV_FILE" ] || [ -z "$CURR_FILE" ]; then
+                continue
+              fi
+
+              DELTA_NAME="logos-${PREV_VERSION}-to-${VERSION}-${SUFFIX}.delta"
+              bsdiff "$PREV_FILE" "$CURR_FILE" "deltas/${DELTA_NAME}"
+
+              DELTA_SIZE=$(stat -c%s "deltas/${DELTA_NAME}")
+              DELTA_SHA256=$(sha256sum "deltas/${DELTA_NAME}" | cut -d ' ' -f 1)
+
+              ENTRY="{\"name\":\"${DELTA_NAME}\",\"fromVersion\":\"${PREV_VERSION}\",\"toVersion\":\"${VERSION}\",\"platform\":\"${SUFFIX}\",\"size\":${DELTA_SIZE},\"sha256\":\"${DELTA_SHA256}\"}"
+              MANIFEST_ENTRIES=$(echo "$MANIFEST_ENTRIES" | jq ". + [$ENTRY]")
+
+              gh release upload "v${VERSION}" "deltas/${DELTA_NAME}" --clobber || true
+            done
+          done
+
+          # Write manifest
+          echo "$MANIFEST_ENTRIES" | jq '{"version":"'"${VERSION}"'","deltas":.}' > deltas/delta-manifest.json
+          gh release upload "v${VERSION}" deltas/delta-manifest.json --clobber || true
+          echo "Delta generation complete"
+
+  # ============================================
   # Homebrew Tap job
   # ============================================
   homebrew:
@@ -380,7 +481,7 @@ jobs:
   # ============================================
   notify:
     name: Notify Release
-    needs: [build, publish-release, homebrew, aur, update-docs]
+    needs: [build, publish-release, homebrew, aur, update-docs, generate-deltas]
     if: always()
     runs-on: ubuntu-latest
     permissions: {}

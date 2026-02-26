@@ -84,5 +84,12 @@
     "confirm": "Confirm",
     "apply": "Apply",
     "close": "Close"
+  },
+  "update": {
+    "available": "Update {version} is available",
+    "downloading": "Downloading update... {percent}%",
+    "readyToInstall": "Update {version} ready — restart to install",
+    "downloadNow": "Download",
+    "restartAndInstall": "Restart & Install"
   }
 }

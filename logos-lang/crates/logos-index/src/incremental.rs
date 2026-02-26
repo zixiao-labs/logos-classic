@@ -66,6 +66,14 @@ impl IncrementalIndexer {
     }
 
     pub fn has_pending_changes(&self) -> bool { self.tracker.has_changes() }
+
+    /// Drain all pending changes and return (modified_uris, deleted_uris)
+    pub fn take_changes(&mut self) -> (Vec<String>, Vec<String>) {
+        let modified: Vec<String> = self.tracker.modified_documents().map(String::from).collect();
+        let deleted: Vec<String> = self.tracker.deleted_documents().map(String::from).collect();
+        self.tracker.clear();
+        (modified, deleted)
+    }
 }
 
 impl Default for IncrementalIndexer {
