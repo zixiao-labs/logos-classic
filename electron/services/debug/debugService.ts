@@ -13,6 +13,9 @@ import { getAdapterManager } from './adapters'
 import { ensureJsDebugServer, launchJsDebugServer } from './adapters/jsDebugManager'
 import type { AdapterType, AdapterInfo, DetectedDebugger } from './adapters'
 import { ConfigurationManager } from './configurationManager'
+import { BreakpointManager } from './breakpointManager'
+import { WatchExpressionManager } from './watchExpressionManager'
+import { DataBreakpointManager } from './dataBreakpointManager'
 import type {
   DebugSession,
   DebugConfig,
@@ -20,11 +23,8 @@ import type {
   AttachConfig,
   SessionState,
   BreakpointInfo,
-  BreakpointType,
   WatchExpression,
   EvaluateResult,
-  Source,
-  SourceBreakpoint,
   StackFrame,
   Scope,
   Variable,
@@ -45,19 +45,29 @@ export class DebugService extends EventEmitter {
 
   private sessions: Map<string, { session: DebugSession; client: DAPClient; process?: ChildProcess; workspaceFolder: string }> = new Map()
   private activeSessionId?: string
-  private breakpoints: Map<string, BreakpointInfo[]> = new Map() // file path -> breakpoints
-  private dataBreakpoints: DataBreakpoint[] = []
-  private watchExpressions: WatchExpression[] = []
   private getMainWindow: () => BrowserWindow | null
-  private nextBreakpointId: number = 1
-  private nextDataBreakpointId: number = 1
-  private nextWatchId: number = 1
   private configManager: ConfigurationManager
+  private breakpointManager: BreakpointManager
+  private watchManager: WatchExpressionManager
+  private dataBreakpointManager: DataBreakpointManager
 
   constructor(getMainWindow: () => BrowserWindow | null) {
     super()
     this.getMainWindow = getMainWindow
     this.configManager = new ConfigurationManager()
+    this.breakpointManager = new BreakpointManager(
+      (channel, data) => this.sendToRenderer(channel, data),
+      (event, ...args) => { this.emit(event, ...args) },
+      (sessionId) => this.getSessionEntry(sessionId)
+    )
+    this.watchManager = new WatchExpressionManager(
+      (channel, data) => this.sendToRenderer(channel, data),
+      (expression, frameId, context) => this.evaluate(expression, frameId, context)
+    )
+    this.dataBreakpointManager = new DataBreakpointManager(
+      (channel, data) => this.sendToRenderer(channel, data),
+      (sessionId) => this.getSessionEntry(sessionId)
+    )
   }
 
   /**
@@ -130,7 +140,7 @@ export class DebugService extends EventEmitter {
       await this.waitForInitialized(client)
 
       // Set breakpoints now that the adapter is in the configuration phase
-      await this.syncBreakpointsToAdapter(sessionId)
+      await this.breakpointManager.syncAllToAdapter(sessionId)
 
       // Signal configuration complete — this unblocks the adapter's launch/attach response
       await client.configurationDone()
@@ -372,12 +382,8 @@ export class DebugService extends EventEmitter {
     // Add a temporary breakpoint
     const tempBp = await this.setBreakpoint(filePath, line)
 
-    // Listen for the next stop event to remove the temp breakpoint
-    const cleanup = () => {
-      this.removeBreakpoint(tempBp.id)
-    }
-
-    // Use a one-time listener on the client
+    // Use a one-time listener on the client to remove the temp breakpoint on next stop
+    const cleanup = () => { this.removeBreakpoint(tempBp.id) }
     const onStopped = () => {
       cleanup()
       client.removeListener('stopped', onStopped)
@@ -423,122 +429,35 @@ export class DebugService extends EventEmitter {
     }))
   }
 
-  // ============ Breakpoint Management ============
+  // ============ Breakpoint Management (delegated to BreakpointManager) ============
 
-  /**
-   * Set a line breakpoint
-   */
   async setBreakpoint(
     filePath: string,
     line: number,
     options?: { condition?: string; hitCondition?: string; logMessage?: string }
   ): Promise<BreakpointInfo> {
-    const bp: BreakpointInfo = {
-      id: `bp_${this.nextBreakpointId++}`,
-      verified: false,
-      source: { path: filePath },
-      line,
-      enabled: true,
-      condition: options?.condition,
-      hitCondition: options?.hitCondition,
-      logMessage: options?.logMessage,
-      type: options?.logMessage ? 'logpoint' as BreakpointType :
-            options?.condition ? 'conditional' as BreakpointType :
-            'line' as BreakpointType
-    }
-
-    // Add to local storage
-    const fileBreakpoints = this.breakpoints.get(filePath) || []
-    fileBreakpoints.push(bp)
-    this.breakpoints.set(filePath, fileBreakpoints)
-
-    // Sync with active session
-    await this.syncBreakpointsToAdapterForFile(filePath)
-
-    this.emit('breakpointChanged', bp)
-    this.sendToRenderer('debug:breakpointChanged', bp)
-
-    return bp
+    return this.breakpointManager.setBreakpoint(filePath, line, options)
   }
 
-  /**
-   * Remove a breakpoint
-   */
   async removeBreakpoint(breakpointId: string): Promise<void> {
-    for (const [filePath, breakpoints] of this.breakpoints.entries()) {
-      const index = breakpoints.findIndex(bp => bp.id === breakpointId)
-      if (index !== -1) {
-        breakpoints.splice(index, 1)
-        if (breakpoints.length === 0) {
-          this.breakpoints.delete(filePath)
-        }
-        await this.syncBreakpointsToAdapterForFile(filePath)
-        this.sendToRenderer('debug:breakpointRemoved', breakpointId)
-        return
-      }
-    }
+    return this.breakpointManager.removeBreakpoint(breakpointId)
   }
 
-  /**
-   * Toggle breakpoint enabled state
-   */
   async toggleBreakpoint(breakpointId: string): Promise<void> {
-    for (const [filePath, breakpoints] of this.breakpoints.entries()) {
-      const bp = breakpoints.find(b => b.id === breakpointId)
-      if (bp) {
-        bp.enabled = !bp.enabled
-        await this.syncBreakpointsToAdapterForFile(filePath)
-        this.emit('breakpointChanged', bp)
-        this.sendToRenderer('debug:breakpointChanged', bp)
-        return
-      }
-    }
+    return this.breakpointManager.toggleBreakpoint(breakpointId)
   }
 
-  /**
-   * Toggle breakpoint at a specific line (add if not exists, remove if exists)
-   */
   async toggleBreakpointAtLine(filePath: string, line: number): Promise<BreakpointInfo | null> {
-    const fileBreakpoints = this.breakpoints.get(filePath) || []
-    const existing = fileBreakpoints.find(bp => bp.line === line)
-
-    if (existing) {
-      await this.removeBreakpoint(existing.id)
-      return null
-    } else {
-      return await this.setBreakpoint(filePath, line)
-    }
+    return this.breakpointManager.toggleBreakpointAtLine(filePath, line)
   }
 
-  /**
-   * Edit an existing breakpoint's properties
-   */
   async editBreakpoint(
     breakpointId: string,
     options: { condition?: string; hitCondition?: string; logMessage?: string }
   ): Promise<BreakpointInfo | null> {
-    for (const [filePath, breakpoints] of this.breakpoints.entries()) {
-      const bp = breakpoints.find(b => b.id === breakpointId)
-      if (bp) {
-        bp.condition = options.condition
-        bp.hitCondition = options.hitCondition
-        bp.logMessage = options.logMessage
-        bp.type = options.logMessage ? 'logpoint' as BreakpointType :
-                  options.condition ? 'conditional' as BreakpointType :
-                  'line' as BreakpointType
-
-        await this.syncBreakpointsToAdapterForFile(filePath)
-        this.emit('breakpointChanged', bp)
-        this.sendToRenderer('debug:breakpointChanged', bp)
-        return bp
-      }
-    }
-    return null
+    return this.breakpointManager.editBreakpoint(breakpointId, options)
   }
 
-  /**
-   * Set exception breakpoints for the active session
-   */
   async setExceptionBreakpoints(
     filters: string[],
     filterOptions?: Array<{ filterId: string; condition?: string }>,
@@ -546,17 +465,12 @@ export class DebugService extends EventEmitter {
   ): Promise<void> {
     const entry = this.getSessionEntry(sessionId)
     if (!entry) return
-
     await entry.client.setExceptionBreakpoints(filters, filterOptions)
   }
 
-  /**
-   * Get exception filters from session capabilities
-   */
   getExceptionFilters(sessionId?: string): Array<{ filter: string; label: string; description?: string; default?: boolean; supportsCondition?: boolean; conditionDescription?: string }> {
     const entry = this.getSessionEntry(sessionId)
     if (!entry?.session.capabilities) return []
-
     return (entry.session.capabilities.exceptionBreakpointFilters || []).map(f => ({
       filter: f.filter,
       label: f.label,
@@ -567,29 +481,16 @@ export class DebugService extends EventEmitter {
     }))
   }
 
-  /**
-   * Get all breakpoints
-   */
   getAllBreakpoints(): BreakpointInfo[] {
-    const all: BreakpointInfo[] = []
-    for (const breakpoints of this.breakpoints.values()) {
-      all.push(...breakpoints)
-    }
-    return all
+    return this.breakpointManager.getAllBreakpoints()
   }
 
-  /**
-   * Get breakpoints for a file
-   */
   getBreakpointsForFile(filePath: string): BreakpointInfo[] {
-    return this.breakpoints.get(filePath) || []
+    return this.breakpointManager.getBreakpointsForFile(filePath)
   }
 
   // ============ Function Breakpoints ============
 
-  /**
-   * Set function breakpoints
-   */
   async setFunctionBreakpoints(
     breakpoints: Array<{ name: string; condition?: string; hitCondition?: string }>,
     sessionId?: string
@@ -601,11 +502,8 @@ export class DebugService extends EventEmitter {
     return result.map(bp => ({ verified: bp.verified, message: bp.message }))
   }
 
-  // ============ Debug Console Completions ============
+  // ============ Debug Console ============
 
-  /**
-   * Get completions for the debug console
-   */
   async getCompletions(
     text: string,
     column: number,
@@ -619,11 +517,24 @@ export class DebugService extends EventEmitter {
     return items.map(item => ({ label: item.label, text: item.text, type: item.type }))
   }
 
+  async executeInConsole(command: string, sessionId?: string): Promise<EvaluateResult | null> {
+    const entry = this.getSessionEntry(sessionId)
+    if (!entry) return null
+
+    this.addConsoleMessage(entry.session.id, 'input', command)
+
+    try {
+      const result = await entry.client.evaluate(command, entry.session.currentFrameId, 'repl')
+      this.addConsoleMessage(entry.session.id, 'output', result.result)
+      return result
+    } catch (error) {
+      this.addConsoleMessage(entry.session.id, 'error', (error as Error).message)
+      throw error
+    }
+  }
+
   // ============ Variables & Evaluation ============
 
-  /**
-   * Get threads for a session
-   */
   async getThreads(sessionId?: string): Promise<Thread[]> {
     const entry = this.getSessionEntry(sessionId)
     if (!entry) return []
@@ -633,9 +544,6 @@ export class DebugService extends EventEmitter {
     return threads
   }
 
-  /**
-   * Get stack trace for a thread
-   */
   async getStackTrace(threadId: number, sessionId?: string): Promise<StackFrame[]> {
     const entry = this.getSessionEntry(sessionId)
     if (!entry) return []
@@ -644,9 +552,6 @@ export class DebugService extends EventEmitter {
     return stackFrames
   }
 
-  /**
-   * Get scopes for a frame
-   */
   async getScopes(frameId: number, sessionId?: string): Promise<Scope[]> {
     const entry = this.getSessionEntry(sessionId)
     if (!entry) return []
@@ -654,9 +559,6 @@ export class DebugService extends EventEmitter {
     return await entry.client.scopes(frameId)
   }
 
-  /**
-   * Get variables for a scope
-   */
   async getVariables(variablesReference: number, sessionId?: string): Promise<Variable[]> {
     const entry = this.getSessionEntry(sessionId)
     if (!entry) return []
@@ -664,9 +566,6 @@ export class DebugService extends EventEmitter {
     return await entry.client.variables(variablesReference)
   }
 
-  /**
-   * Set a variable's value
-   */
   async setVariable(
     variablesReference: number,
     name: string,
@@ -679,9 +578,6 @@ export class DebugService extends EventEmitter {
     return await entry.client.setVariable(variablesReference, name, value)
   }
 
-  /**
-   * Evaluate an expression
-   */
   async evaluate(
     expression: string,
     frameId?: number,
@@ -695,9 +591,6 @@ export class DebugService extends EventEmitter {
     return await entry.client.evaluate(expression, frame, context)
   }
 
-  /**
-   * Select a stack frame (set as current)
-   */
   selectFrame(frameId: number, sessionId?: string): void {
     const entry = this.getSessionEntry(sessionId)
     if (!entry) return
@@ -706,193 +599,54 @@ export class DebugService extends EventEmitter {
     this.sendToRenderer('debug:frameSelected', { sessionId: entry.session.id, frameId })
   }
 
-  // ============ Watch Expressions ============
+  // ============ Watch Expressions (delegated to WatchExpressionManager) ============
 
-  /**
-   * Add a watch expression
-   */
   addWatch(expression: string): WatchExpression {
-    const watch: WatchExpression = {
-      id: `watch_${this.nextWatchId++}`,
-      expression
-    }
-    this.watchExpressions.push(watch)
-    this.refreshWatch(watch.id)
-    this.sendToRenderer('debug:watchAdded', watch)
-    return watch
+    return this.watchManager.addWatch(expression)
   }
 
-  /**
-   * Remove a watch expression
-   */
   removeWatch(watchId: string): void {
-    const index = this.watchExpressions.findIndex(w => w.id === watchId)
-    if (index !== -1) {
-      this.watchExpressions.splice(index, 1)
-      this.sendToRenderer('debug:watchRemoved', watchId)
-    }
+    this.watchManager.removeWatch(watchId)
   }
 
-  /**
-   * Refresh a watch expression
-   */
   async refreshWatch(watchId: string): Promise<void> {
-    const watch = this.watchExpressions.find(w => w.id === watchId)
-    if (!watch) return
-
-    try {
-      const result = await this.evaluate(watch.expression, undefined, 'watch')
-      watch.result = result || undefined
-      watch.error = undefined
-    } catch (error) {
-      watch.result = undefined
-      watch.error = (error as Error).message
-    }
-
-    this.sendToRenderer('debug:watchUpdated', watch)
+    return this.watchManager.refreshWatch(watchId)
   }
 
-  /**
-   * Refresh all watch expressions
-   */
   async refreshAllWatches(): Promise<void> {
-    for (const watch of this.watchExpressions) {
-      await this.refreshWatch(watch.id)
-    }
+    return this.watchManager.refreshAll()
   }
 
-  /**
-   * Get all watch expressions
-   */
   getWatchExpressions(): WatchExpression[] {
-    return [...this.watchExpressions]
+    return this.watchManager.getWatchExpressions()
   }
 
-  // ============ Data Breakpoints (Watchpoints) ============
+  // ============ Data Breakpoints (delegated to DataBreakpointManager) ============
 
-  /**
-   * Query the active adapter for watchpoint info on a variable.
-   * Must be called while the session is paused so variablesReference is valid.
-   */
   async getDataBreakpointInfo(
     variablesReference: number,
     name: string,
     frameId?: number,
     sessionId?: string
   ): Promise<DataBreakpointInfoResult> {
-    const entry = this.getSessionEntry(sessionId)
-    if (!entry) {
-      return { dataId: null, description: '没有活动的调试会话' }
-    }
-    return entry.client.dataBreakpointInfo(variablesReference, name, frameId)
+    return this.dataBreakpointManager.getDataBreakpointInfo(variablesReference, name, frameId, sessionId)
   }
 
-  /**
-   * Add a data breakpoint (watchpoint) and push the updated list to the adapter.
-   */
   async addDataBreakpoint(
     dataId: string,
     name: string,
     accessType?: DataBreakpointAccessType,
     sessionId?: string
   ): Promise<DataBreakpoint> {
-    const bp: DataBreakpoint = {
-      id: `dbp_${this.nextDataBreakpointId++}`,
-      dataId,
-      name,
-      accessType,
-      enabled: true,
-      verified: false
-    }
-    this.dataBreakpoints.push(bp)
-
-    // Sync to adapter if a session is active
-    const entry = this.getSessionEntry(sessionId)
-    if (entry) {
-      try {
-        const results = await entry.client.setDataBreakpoints(
-          this.dataBreakpoints
-            .filter(b => b.enabled)
-            .map(b => ({
-              dataId: b.dataId,
-              accessType: b.accessType,
-              condition: b.condition,
-              hitCondition: b.hitCondition
-            }))
-        )
-        // Update verified status from adapter response (matched by position)
-        results.forEach((r, i) => {
-          if (this.dataBreakpoints[i]) {
-            this.dataBreakpoints[i].verified = r.verified
-          }
-        })
-        bp.verified = results[this.dataBreakpoints.indexOf(bp)]?.verified ?? false
-      } catch {
-        // Adapter may not support data breakpoints; bp is stored but unverified
-      }
-    }
-
-    this.sendToRenderer('debug:dataBreakpointAdded', bp)
-    return bp
+    return this.dataBreakpointManager.addDataBreakpoint(dataId, name, accessType, sessionId)
   }
 
-  /**
-   * Remove a data breakpoint by id and sync the change to the adapter.
-   */
   async removeDataBreakpoint(id: string, sessionId?: string): Promise<void> {
-    const index = this.dataBreakpoints.findIndex(b => b.id === id)
-    if (index === -1) return
-
-    this.dataBreakpoints.splice(index, 1)
-
-    const entry = this.getSessionEntry(sessionId)
-    if (entry) {
-      try {
-        await entry.client.setDataBreakpoints(
-          this.dataBreakpoints
-            .filter(b => b.enabled)
-            .map(b => ({
-              dataId: b.dataId,
-              accessType: b.accessType,
-              condition: b.condition,
-              hitCondition: b.hitCondition
-            }))
-        )
-      } catch {
-        // Adapter may not support data breakpoints
-      }
-    }
-
-    this.sendToRenderer('debug:dataBreakpointRemoved', id)
+    return this.dataBreakpointManager.removeDataBreakpoint(id, sessionId)
   }
 
-  /**
-   * Get all current data breakpoints.
-   */
   getDataBreakpoints(): DataBreakpoint[] {
-    return [...this.dataBreakpoints]
-  }
-
-  // ============ Debug Console ============
-
-  /**
-   * Execute a command in the debug console
-   */
-  async executeInConsole(command: string, sessionId?: string): Promise<EvaluateResult | null> {
-    const entry = this.getSessionEntry(sessionId)
-    if (!entry) return null
-
-    // Log the input
-    this.addConsoleMessage(entry.session.id, 'input', command)
-
-    try {
-      const result = await entry.client.evaluate(command, entry.session.currentFrameId, 'repl')
-      this.addConsoleMessage(entry.session.id, 'output', result.result)
-      return result
-    } catch (error) {
-      this.addConsoleMessage(entry.session.id, 'error', (error as Error).message)
-      throw error
-    }
+    return this.dataBreakpointManager.getDataBreakpoints()
   }
 
   // ============ Launch Configuration (delegated to ConfigurationManager) ============
@@ -916,6 +670,20 @@ export class DebugService extends EventEmitter {
 
   getDefaultLaunchConfig(type: string, workspaceFolder: string): { success: true; config: DebugConfig } {
     return this.configManager.getDefaultLaunchConfig(type, workspaceFolder)
+  }
+
+  // ============ Adapter Management ============
+
+  async getAvailableAdapters(): Promise<AdapterInfo[]> {
+    return getAdapterManager().getAvailableAdapters()
+  }
+
+  async getInstalledAdapters(): Promise<AdapterInfo[]> {
+    return getAdapterManager().getInstalledAdapters()
+  }
+
+  async detectDebuggers(workspaceFolder: string): Promise<DetectedDebugger[]> {
+    return getAdapterManager().detectDebuggers(workspaceFolder)
   }
 
   // ============ Private Methods ============
@@ -980,32 +748,6 @@ export class DebugService extends EventEmitter {
     }
   }
 
-  // ============ Adapter Management Methods ============
-
-  /**
-   * Get available debug adapters
-   */
-  async getAvailableAdapters(): Promise<AdapterInfo[]> {
-    const adapterManager = getAdapterManager()
-    return adapterManager.getAvailableAdapters()
-  }
-
-  /**
-   * Get installed debug adapters
-   */
-  async getInstalledAdapters(): Promise<AdapterInfo[]> {
-    const adapterManager = getAdapterManager()
-    return adapterManager.getInstalledAdapters()
-  }
-
-  /**
-   * Detect debuggers for a workspace
-   */
-  async detectDebuggers(workspaceFolder: string): Promise<DetectedDebugger[]> {
-    const adapterManager = getAdapterManager()
-    return adapterManager.detectDebuggers(workspaceFolder)
-  }
-
   private setupClientEventHandlers(sessionId: string, client: DAPClient): void {
     const entry = this.sessions.get(sessionId)
     if (!entry) return
@@ -1025,7 +767,7 @@ export class DebugService extends EventEmitter {
       }
 
       // Refresh watches
-      await this.refreshAllWatches()
+      await this.watchManager.refreshAll()
 
       this.emit('stopped', sessionId, event.reason, event.threadId, event.allThreadsStopped)
       this.emit('sessionStateChanged', sessionId, session.state)
@@ -1069,8 +811,7 @@ export class DebugService extends EventEmitter {
     client.on('breakpoint', (event) => {
       const bp = event.breakpoint
       if (bp.source?.path && bp.line) {
-        const fileBps = this.breakpoints.get(bp.source.path) || []
-        const existing = fileBps.find(b => b.line === bp.line)
+        const existing = this.breakpointManager.findBreakpointByLine(bp.source.path, bp.line)
         if (existing) {
           existing.verified = bp.verified ?? false
           this.emit('breakpointValidated', existing)
@@ -1123,8 +864,8 @@ export class DebugService extends EventEmitter {
 
   /**
    * Map user-facing debug type aliases to the internal identifiers js-debug expects.
-   * VS Code's extension host performs this mapping before forwarding to the adapter;
-   * since Logos communicates with js-debug directly the mapping must happen here.
+   * VS Code's extension host normally performs this mapping before forwarding to the
+   * adapter. Since Logos communicates with js-debug directly the mapping must happen here.
    */
   private remapJsDebugType(args: object): object {
     const JS_DEBUG_TYPES: Record<string, string> = { node: 'pwa-node', chrome: 'pwa-chrome' }
@@ -1154,45 +895,6 @@ export class DebugService extends EventEmitter {
       }
       client.once('initialized', onInit)
     })
-  }
-
-  private async syncBreakpointsToAdapter(sessionId: string): Promise<void> {
-    for (const filePath of this.breakpoints.keys()) {
-      await this.syncBreakpointsToAdapterForFile(filePath, sessionId)
-    }
-  }
-
-  private async syncBreakpointsToAdapterForFile(filePath: string, sessionId?: string): Promise<void> {
-    const entry = this.getSessionEntry(sessionId)
-    if (!entry) return
-
-    const breakpoints = this.breakpoints.get(filePath) || []
-    const enabledBps = breakpoints.filter(bp => bp.enabled)
-
-    const source: Source = { path: filePath }
-    const sourceBps: SourceBreakpoint[] = enabledBps.map(bp => ({
-      line: bp.line,
-      column: bp.column,
-      condition: bp.condition,
-      hitCondition: bp.hitCondition,
-      logMessage: bp.logMessage
-    }))
-
-    try {
-      const verifiedBps = await entry.client.setBreakpoints(source, sourceBps)
-
-      // Update verification status
-      for (let i = 0; i < enabledBps.length; i++) {
-        if (verifiedBps[i]) {
-          enabledBps[i].verified = verifiedBps[i].verified ?? false
-          if (verifiedBps[i].line) {
-            enabledBps[i].line = verifiedBps[i].line!
-          }
-        }
-      }
-    } catch (error) {
-      console.error('Failed to sync breakpoints:', error)
-    }
   }
 
   private prepareLaunchArgs(config: LaunchConfig, workspaceFolder: string): object {

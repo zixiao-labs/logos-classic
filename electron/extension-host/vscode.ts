@@ -69,6 +69,7 @@ export function createExtensionContext(storagePath: string): {
     get: (key: string) => Promise<string | undefined>
     store: (key: string, value: string) => Promise<void>
     delete: (key: string) => Promise<void>
+    onDidChange: (listener: (e: { key: string }) => void) => { dispose(): void }
   }
 } {
   const globalState = createMemento()
@@ -91,7 +92,10 @@ export function createExtensionContext(storagePath: string): {
       delete: async (key: string) => {
         secretStore.delete(key)
         onDidChange.fire({ key })
-      }
+      },
+      // Expose change events so extensions can subscribe and the emitter
+      // is reachable for proper GC when the context is released.
+      onDidChange: (listener) => onDidChange.onEvent(listener)
     }
   }
 }
