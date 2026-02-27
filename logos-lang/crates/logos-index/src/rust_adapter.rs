@@ -6,8 +6,8 @@
 //! - Exports: inferred from `pub` visibility (best-effort)
 //! - Calls: call_expression (best-effort)
 
-use crate::adapter::{AnalysisResult, CallInfo, ImportInfo, ImportItem, LanguageAdapter, SymbolBuilder, make_location};
-use crate::symbol_table::{SymbolId, Visibility};
+use crate::adapter::{AnalysisResult, CallInfo, ImportInfo, ImportItem, LanguageAdapter, SymbolBuilder, TypeRelation, make_location};
+use crate::symbol_table::{SymbolId, TypeInfo, Visibility};
 use logos_core::{Position, Range, SymbolKind};
 use std::path::Path;
 use tree_sitter::{Node, Parser, Tree};
@@ -53,6 +53,7 @@ impl LanguageAdapter for RustAdapter {
             source,
             result: AnalysisResult::default(),
             scope_stack: Vec::new(),
+            in_impl: false,
         };
 
         analyze_node(&tree.root_node(), &mut ctx);
@@ -60,8 +61,23 @@ impl LanguageAdapter for RustAdapter {
     }
 
     fn resolve_import(&self, from_file: &Path, import_path: &str) -> Option<std::path::PathBuf> {
-        // Rust `use` paths are module paths, not file paths. Keep default behavior off.
-        let _ = (from_file, import_path);
+        // Crate-relative and module paths cannot be resolved to files
+        if import_path.contains("::")
+            || import_path.starts_with("crate")
+            || import_path.starts_with("super")
+            || import_path.starts_with("self")
+        {
+            return None;
+        }
+        let parent_dir = from_file.parent()?;
+        let rs_file = parent_dir.join(format!("{}.rs", import_path));
+        if rs_file.exists() {
+            return Some(rs_file);
+        }
+        let mod_file = parent_dir.join(import_path).join("mod.rs");
+        if mod_file.exists() {
+            return Some(mod_file);
+        }
         None
     }
 }
@@ -71,6 +87,7 @@ struct AnalysisContext<'a> {
     source: &'a str,
     result: AnalysisResult,
     scope_stack: Vec<ScopeInfo>,
+    in_impl: bool,
 }
 
 struct ScopeInfo {
@@ -114,6 +131,7 @@ fn analyze_node(node: &Node, ctx: &mut AnalysisContext) {
         "use_declaration" => analyze_use(node, ctx),
 
         "function_item" => analyze_fn(node, ctx),
+        "impl_item" => analyze_impl(node, ctx),
         "struct_item" => analyze_struct(node, ctx),
         "enum_item" => analyze_enum(node, ctx),
         "trait_item" => analyze_trait(node, ctx),
@@ -195,7 +213,103 @@ fn analyze_struct(node: &Node, ctx: &mut AnalysisContext) {
     };
     let name = ctx.get_text(&name_node);
     let exported = has_pub_modifier(node, ctx);
-    let _ = push_symbol(ctx, name, SymbolKind::Struct, node, &name_node, exported);
+
+    // Extract lifetime parameters
+    let mut lifetimes: Vec<String> = Vec::new();
+    if let Some(type_params) = node.child_by_field_name("type_parameters") {
+        for i in 0..type_params.named_child_count() {
+            if let Some(param) = type_params.named_child(i) {
+                if param.kind() == "lifetime_parameter" {
+                    // lifetime_parameter has a "lifetime" child
+                    for j in 0..param.named_child_count() {
+                        if let Some(lt) = param.named_child(j) {
+                            if lt.kind() == "lifetime" {
+                                lifetimes.push(ctx.get_text(&lt));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let visibility = if exported { Visibility::Public } else { Visibility::Private };
+    let location = make_location(&ctx.uri, node_to_range(node), node_to_range(&name_node));
+    let mut builder = SymbolBuilder::new(name.clone(), SymbolKind::Struct, location)
+        .parent(ctx.current_scope().map(|s| s.symbol_id).unwrap_or(SymbolId(0)))
+        .exported(exported)
+        .visibility(visibility)
+        .qualified_name(ctx.qualified_name(&name));
+
+    if !lifetimes.is_empty() {
+        builder = builder.type_info(TypeInfo {
+            type_expr: name,
+            nullable: false,
+            type_params: lifetimes,
+            return_type: None,
+            param_types: Vec::new(),
+        });
+    }
+
+    ctx.result.symbols.push(builder.build());
+}
+
+fn analyze_impl(node: &Node, ctx: &mut AnalysisContext) {
+    let type_node = match node.child_by_field_name("type") {
+        Some(n) => n,
+        None => return,
+    };
+    let type_name = ctx.get_text(&type_node);
+
+    // Check for trait impl: impl TraitName for TypeName
+    if let Some(trait_node) = node.child_by_field_name("trait") {
+        let trait_name = ctx.get_text(&trait_node);
+        ctx.result.type_relations.push(TypeRelation {
+            child_name: type_name.clone(),
+            parent_name: trait_name,
+            is_implements: true,
+            location: node_to_range(node),
+        });
+    }
+
+    // Resolve the implementing type's SymbolId
+    let type_symbol_id = ctx.result.symbols.iter()
+        .find(|s| s.name == type_name && s.kind == SymbolKind::Struct)
+        .map(|s| s.id)
+        .unwrap_or_else(SymbolId::new);
+
+    ctx.scope_stack.push(ScopeInfo { symbol_id: type_symbol_id, name: type_name });
+    ctx.in_impl = true;
+
+    if let Some(body) = node.child_by_field_name("body") {
+        for i in 0..body.named_child_count() {
+            if let Some(child) = body.named_child(i) {
+                match child.kind() {
+                    "function_item" => analyze_fn_as_method(&child, ctx),
+                    "const_item" => analyze_const(&child, ctx),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    ctx.in_impl = false;
+    ctx.scope_stack.pop();
+}
+
+fn analyze_fn_as_method(node: &Node, ctx: &mut AnalysisContext) {
+    let name_node = match node.child_by_field_name("name") {
+        Some(n) => n,
+        None => return,
+    };
+    let name = ctx.get_text(&name_node);
+    let exported = has_pub_modifier(node, ctx);
+    let id = push_symbol(ctx, name.clone(), SymbolKind::Method, node, &name_node, exported);
+    if let Some(body) = node.child_by_field_name("body") {
+        ctx.scope_stack.push(ScopeInfo { symbol_id: id, name });
+        analyze_node(&body, ctx);
+        ctx.scope_stack.pop();
+    }
 }
 
 fn analyze_enum(node: &Node, ctx: &mut AnalysisContext) {
@@ -330,6 +444,47 @@ pub const MAX: usize = 10;
         assert!(result.symbols.iter().any(|s| s.name == "User" && s.exported));
         assert!(result.symbols.iter().any(|s| s.name == "helper"));
         assert!(result.calls.len() >= 1);
+    }
+
+    #[test]
+    fn rust_impl_methods_and_trait_impl() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = r#"
+use std::fmt;
+
+pub struct Foo {
+    x: i32,
+}
+
+impl Foo {
+    pub fn new(x: i32) -> Self { Foo { x } }
+    fn private_method(&self) {}
+}
+
+impl fmt::Display for Foo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.x)
+    }
+}
+"#;
+        let result = adapter.analyze("file:///test.rs", src);
+        assert!(result.symbols.iter().any(|s| s.name == "new" && s.kind == SymbolKind::Method), "should have Method 'new'");
+        assert!(result.symbols.iter().any(|s| s.name == "private_method" && s.kind == SymbolKind::Method));
+        assert!(result.type_relations.iter().any(|r| r.child_name == "Foo" && r.parent_name.contains("Display")), "should have trait impl relation");
+    }
+
+    #[test]
+    fn rust_lifetime_in_type_info() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = r#"
+pub struct Wrapper<'a> {
+    data: &'a str,
+}
+"#;
+        let result = adapter.analyze("file:///test.rs", src);
+        let wrapper = result.symbols.iter().find(|s| s.name == "Wrapper").expect("Wrapper struct");
+        let ti = wrapper.type_info.as_ref().expect("should have type_info");
+        assert!(!ti.type_params.is_empty(), "should have lifetime params");
     }
 }
 

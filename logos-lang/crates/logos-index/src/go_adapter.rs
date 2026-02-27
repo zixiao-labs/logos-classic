@@ -7,7 +7,7 @@
 //! - Exports: inferred from Go export rule (Capitalized identifiers)
 //! - Calls: call expressions
 
-use crate::adapter::{AnalysisResult, CallInfo, ImportInfo, ImportItem, LanguageAdapter, SymbolBuilder, make_location};
+use crate::adapter::{AnalysisResult, CallInfo, ImportInfo, ImportItem, LanguageAdapter, SymbolBuilder, TypeRelation, make_location};
 use crate::symbol_table::{SymbolId, Visibility};
 use logos_core::{Position, Range, SymbolKind};
 use tree_sitter::{Node, Parser, Tree};
@@ -96,6 +96,9 @@ fn analyze_node(node: &Node, ctx: &mut AnalysisContext) {
         // imports
         "import_declaration" => analyze_import(node, ctx),
 
+        // package declaration
+        "package_clause" => analyze_package(node, ctx),
+
         // functions / methods
         "function_declaration" => analyze_function(node, ctx),
         "method_declaration" => analyze_method(node, ctx),
@@ -148,6 +151,24 @@ fn analyze_import(node: &Node, ctx: &mut AnalysisContext) {
                 is_type_only: false,
                 location: node_to_range(&spec),
             });
+        }
+    }
+}
+
+fn analyze_package(node: &Node, ctx: &mut AnalysisContext) {
+    for i in 0..node.named_child_count() {
+        if let Some(child) = node.named_child(i) {
+            if child.kind() == "package_identifier" {
+                let name = ctx.get_text(&child);
+                let location = make_location(&ctx.uri, node_to_range(node), node_to_range(&child));
+                let symbol = SymbolBuilder::new(name.clone(), SymbolKind::Module, location)
+                    .exported(true)
+                    .visibility(Visibility::Public)
+                    .qualified_name(name)
+                    .build();
+                ctx.result.symbols.push(symbol);
+                return;
+            }
         }
     }
 }
@@ -223,6 +244,35 @@ fn analyze_method(node: &Node, ctx: &mut AnalysisContext) {
     let symbol_id = symbol.id;
     ctx.result.symbols.push(symbol);
 
+    // Extract receiver type for type relation
+    if let Some(receiver) = node.child_by_field_name("receiver") {
+        let mut type_name = String::new();
+        for i in 0..receiver.named_child_count() {
+            if let Some(param) = receiver.named_child(i) {
+                if let Some(type_node) = param.child_by_field_name("type") {
+                    let type_text = ctx.get_text(&type_node);
+                    type_name = type_text.trim_start_matches('*').to_string();
+                }
+            }
+        }
+        if !type_name.is_empty() {
+            let struct_id = ctx.result.symbols.iter()
+                .find(|s| s.name == type_name && s.kind == SymbolKind::Struct)
+                .map(|s| s.id);
+            if let Some(sid) = struct_id {
+                if let Some(method_sym) = ctx.result.symbols.last_mut() {
+                    method_sym.parent = Some(sid);
+                }
+            }
+            ctx.result.type_relations.push(TypeRelation {
+                child_name: type_name,
+                parent_name: String::new(),
+                is_implements: true,
+                location: node_to_range(node),
+            });
+        }
+    }
+
     if let Some(body) = node.child_by_field_name("body") {
         ctx.scope_stack.push(ScopeInfo { symbol_id, name });
         analyze_node(&body, ctx);
@@ -267,7 +317,43 @@ fn analyze_type_declaration(node: &Node, ctx: &mut AnalysisContext) {
                 .qualified_name(ctx.qualified_name(&name))
                 .build();
 
+            let symbol_id = symbol.id;
             ctx.result.symbols.push(symbol);
+
+            if kind == SymbolKind::Struct {
+                if let Some(type_node) = spec.child_by_field_name("type") {
+                    analyze_struct_fields(&type_node, symbol_id, &name, ctx);
+                }
+            }
+        }
+    }
+}
+
+fn analyze_struct_fields(type_node: &Node, struct_id: SymbolId, struct_name: &str, ctx: &mut AnalysisContext) {
+    for i in 0..type_node.named_child_count() {
+        if let Some(list) = type_node.named_child(i) {
+            if list.kind() == "field_declaration_list" {
+                for j in 0..list.named_child_count() {
+                    if let Some(field_decl) = list.named_child(j) {
+                        if field_decl.kind() == "field_declaration" {
+                            if let Some(name_node) = field_decl.child_by_field_name("name") {
+                                let field_name = ctx.get_text(&name_node);
+                                let exported = is_exported_go(&field_name);
+                                let visibility = if exported { Visibility::Public } else { Visibility::Private };
+                                let qualified = format!("{}.{}", struct_name, field_name);
+                                let location = make_location(&ctx.uri, node_to_range(&field_decl), node_to_range(&name_node));
+                                let symbol = SymbolBuilder::new(field_name, SymbolKind::Field, location)
+                                    .parent(struct_id)
+                                    .exported(exported)
+                                    .visibility(visibility)
+                                    .qualified_name(qualified)
+                                    .build();
+                                ctx.result.symbols.push(symbol);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -369,6 +455,42 @@ func helper() {}
         assert!(result.symbols.iter().any(|s| s.name == "Greet"));
         assert!(result.symbols.iter().any(|s| s.name == "helper"));
         assert!(result.calls.len() >= 2);
+    }
+
+    #[test]
+    fn go_struct_fields_and_package() {
+        let adapter = GoAdapter::new().unwrap();
+        let src = r#"
+package main
+
+type Point struct {
+    X float64
+    Y float64
+}
+"#;
+        let result = adapter.analyze("file:///test.go", src);
+        assert!(result.symbols.iter().any(|s| s.kind == SymbolKind::Module), "should have package Module symbol");
+        assert!(result.symbols.iter().any(|s| s.name == "Point" && s.kind == SymbolKind::Struct));
+        assert!(result.symbols.iter().any(|s| s.name == "X"), "should have field X");
+        assert!(result.symbols.iter().any(|s| s.name == "Y"), "should have field Y");
+    }
+
+    #[test]
+    fn go_method_receiver_relation() {
+        let adapter = GoAdapter::new().unwrap();
+        let src = r#"
+package main
+
+type Rect struct {
+    Width float64
+}
+
+func (r *Rect) Area() float64 {
+    return r.Width
+}
+"#;
+        let result = adapter.analyze("file:///test.go", src);
+        assert!(!result.type_relations.is_empty(), "should have type relations from method receiver");
     }
 }
 

@@ -26,6 +26,8 @@ import TelemetryConsentDialog from '@/components/TelemetryConsentDialog.vue'
 import LSPSetupDialog from '@/components/LSPSetupDialog.vue'
 import FeedbackReportDialog from '@/components/FeedbackReportDialog.vue'
 import NotificationContainer from '@/components/common/NotificationContainer.vue'
+import { UpdateNotificationBar } from '@/components/Update'
+import { useUpdateStore } from '@/stores/update'
 import { DebugSidebarPanel, FloatingDebugToolbar } from '@/components/Debug'
 import { RemoteExplorer } from '@/components/Remote'
 import { IntelligenceModeIndicator } from '@/components/StatusBar'
@@ -78,6 +80,7 @@ const problemsStore = useProblemsStore()
 const notificationStore = useNotificationStore()
 const remoteStore = useRemoteStore()
 const debugStore = useDebugStore()
+const updateStore = useUpdateStore()
 
 const commandPaletteRef = ref<InstanceType<typeof CommandPalette> | null>(null)
 const commandCenterRef = ref<HTMLElement | null>(null)
@@ -574,6 +577,9 @@ onMounted(async () => {
     extensionPanelsStore.init()
     extensionStatusBarStore.init()
 
+    // Initialize update store
+    await updateStore.init()
+
     // 订阅索引进度
     unsubscribeProgress = window.electronAPI.intelligence.onIndexingProgress((progress) => {
       indexingProgress.value = progress
@@ -1009,6 +1015,9 @@ onUnmounted(() => {
 
     <!-- 通知容器 -->
     <NotificationContainer />
+
+    <!-- Update notification bar -->
+    <UpdateNotificationBar />
 
     <!-- 浮动调试工具栏 -->
     <FloatingDebugToolbar v-if="debugStore.isDebugging" />

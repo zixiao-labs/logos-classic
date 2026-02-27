@@ -84,5 +84,12 @@
     "confirm": "确认",
     "apply": "应用",
     "close": "关闭"
+  },
+  "update": {
+    "available": "更新 {version} 可用",
+    "downloading": "正在下载更新... {percent}%",
+    "readyToInstall": "更新 {version} 已就绪 — 重启以安装",
+    "downloadNow": "下载",
+    "restartAndInstall": "重启并安装"
   }
 }

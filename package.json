@@ -73,7 +73,7 @@
     "@typescript-eslint/parser": "^7.4.0",
     "@vitejs/plugin-vue": "^5.0.4",
     "@vitest/coverage-v8": "^4.0.17",
-    "@vue/test-utils": "^2.4.6",
+    "@vue/test-utils": "^2.4.0",
     "electron": "^40.0.0",
     "electron-builder": "^24.13.3",
     "esbuild": "0.25.0",

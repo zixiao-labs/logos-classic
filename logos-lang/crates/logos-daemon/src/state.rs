@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use logos_core::Document;
-use logos_index::{ProjectIndexer, SymbolIndex, TodoIndex};
+use logos_index::{IncrementalIndexer, ProjectIndexer, SymbolIndex, TodoIndex};
 
 /// Intelligence mode
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,10 @@ pub struct State {
     pub initialized: bool,
     /// Root path of the workspace
     pub root_path: Option<String>,
+    /// Incremental change tracker for debounced reindexing
+    pub incremental_indexer: IncrementalIndexer,
+    /// Timestamp of the last document change (for 500ms debounce)
+    pub last_change_instant: Option<std::time::Instant>,
 }
 
 impl State {
@@ -49,6 +53,8 @@ impl State {
             mode: IntelligenceMode::Basic,
             initialized: false,
             root_path: None,
+            incremental_indexer: IncrementalIndexer::new(),
+            last_change_instant: None,
         }
     }
 
@@ -125,11 +131,15 @@ impl State {
         // Re-index TODOs
         self.todo_index.index_document(uri, &content);
 
-        // Re-index in Smart mode
-        if let Some(ref indexer) = self.project_indexer {
-            if let Some(path) = uri_to_path(uri) {
-                let _ = indexer.reindex_file(&path);
+        // Debounced incremental re-index in Smart mode
+        if self.project_indexer.is_some() {
+            if let Some(last) = self.last_change_instant {
+                if last.elapsed() > std::time::Duration::from_millis(500) {
+                    self.flush_pending_changes();
+                }
             }
+            self.incremental_indexer.document_changed(uri);
+            self.last_change_instant = Some(std::time::Instant::now());
         }
     }
 
@@ -138,6 +148,27 @@ impl State {
         self.documents.remove(uri);
         self.symbol_index.remove_document(uri);
         self.todo_index.remove_document(uri);
+
+        if self.project_indexer.is_some() {
+            self.incremental_indexer.document_closed(uri);
+            self.flush_pending_changes();
+        }
+    }
+
+    /// Flush all pending incremental changes to the project index
+    pub fn flush_pending_changes(&mut self) {
+        let (modified, deleted) = self.incremental_indexer.take_changes();
+        if let Some(ref indexer) = self.project_indexer {
+            for uri in &deleted {
+                indexer.index.remove_file(uri);
+            }
+            for uri in &modified {
+                if let Some(path) = uri_to_path(uri) {
+                    let _ = indexer.reindex_file(&path);
+                }
+            }
+        }
+        self.last_change_instant = None;
     }
 
     /// Get a document by URI
@@ -163,5 +194,25 @@ fn uri_to_path(uri: &str) -> Option<PathBuf> {
         Some(PathBuf::from(&uri[7..]))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_incremental_batching() {
+        let mut state = State::new();
+        state.incremental_indexer.document_changed("file:///a.rs");
+        state.incremental_indexer.document_changed("file:///b.rs");
+        state.incremental_indexer.document_changed("file:///c.rs");
+        state.incremental_indexer.document_changed("file:///d.rs");
+        state.incremental_indexer.document_changed("file:///e.rs");
+        assert!(state.incremental_indexer.has_pending_changes());
+        let (modified, deleted) = state.incremental_indexer.take_changes();
+        assert_eq!(modified.len(), 5);
+        assert!(deleted.is_empty());
+        assert!(!state.incremental_indexer.has_pending_changes());
     }
 }

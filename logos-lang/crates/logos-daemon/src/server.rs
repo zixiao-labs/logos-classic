@@ -53,6 +53,16 @@ impl Server {
     fn dispatch(&mut self, request: &Request) -> Response {
         let id = request.id.clone();
 
+        // Flush pending incremental changes before any language-feature request
+        match request.method.as_str() {
+            "textDocument/completion" | "textDocument/hover" | "textDocument/definition"
+            | "textDocument/references" | "textDocument/documentSymbol" | "workspace/symbol"
+            | "textDocument/diagnostic" | "textDocument/prepareCallHierarchy" => {
+                self.state.flush_pending_changes();
+            }
+            _ => {}
+        }
+
         match request.method.as_str() {
             // Lifecycle
             "initialize" => {
