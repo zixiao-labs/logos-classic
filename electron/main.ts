@@ -17,6 +17,7 @@ import { registerLSPHandlers, getLSPServerManager } from './services/lspServerMa
 import { registerMemoryMonitorHandlers } from './services/memoryMonitorService'
 import { registerExtensionHandlers, cleanupExtensionHost, createDebugAdapterDescriptorFromExtension } from './services/extensionService'
 import { registerWasmExtensionHandlers, cleanupWasmExtensions } from './services/wasmExtensionService'
+import { registerAgentHandlers } from './services/agentIpcHandlers'
 import { setExtensionHostDescriptorResolver } from './services/debug/adapters/adapterManager'
 
 // 环境变量
@@ -253,6 +254,9 @@ function registerAllHandlers() {
 
   // ============ WASM 扩展系统 ============
   registerWasmExtensionHandlers(getMainWindow)
+
+  // ============ Agent (Claude Code) ============
+  registerAgentHandlers(getMainWindow)
 
   // ============ 遥测控制 ============
   ipcMain.handle('telemetry:enable', () => {

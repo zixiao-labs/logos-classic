@@ -5,7 +5,7 @@
 
 import { defineStore } from 'pinia'
 import type { AppSettings, EditorSettings, DevOpsSettings, CICDProvider, TelemetrySettings, LSPSettings } from '@/types/settings'
-import { DEFAULT_APP_SETTINGS, DEFAULT_EDITOR_SETTINGS, DEFAULT_DEVOPS_SETTINGS, DEFAULT_TELEMETRY_SETTINGS, DEFAULT_LSP_SETTINGS } from '@/types/settings'
+import { DEFAULT_APP_SETTINGS, DEFAULT_EDITOR_SETTINGS, DEFAULT_DEVOPS_SETTINGS, DEFAULT_TELEMETRY_SETTINGS, DEFAULT_LSP_SETTINGS, DEFAULT_AGENT_SETTINGS } from '@/types/settings'
 
 // localStorage 键名
 const SETTINGS_STORAGE_KEY = 'lsp-ide-settings'
@@ -110,6 +110,9 @@ export const useSettingsStore = defineStore('settings', {
           if (parsed.language && ['system', 'zh-CN', 'en-US'].includes(parsed.language)) {
             this.language = parsed.language as 'system' | 'zh-CN' | 'en-US'
           }
+          if (parsed.agent) {
+            this.agent = { ...DEFAULT_AGENT_SETTINGS, ...parsed.agent }
+          }
         }
       } catch (error) {
         console.error('Failed to load settings:', error)
@@ -128,6 +131,7 @@ export const useSettingsStore = defineStore('settings', {
           devops: this.devops,
           telemetry: this.telemetry,
           lsp: this.lsp,
+          agent: this.agent,
           language: this.language
         }
         localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings))

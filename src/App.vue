@@ -30,6 +30,7 @@ import { UpdateNotificationBar } from '@/components/Update'
 import { useUpdateStore } from '@/stores/update'
 import { DebugSidebarPanel, FloatingDebugToolbar } from '@/components/Debug'
 import { RemoteExplorer } from '@/components/Remote'
+import { AgentPanel } from '@/components/Agent'
 import { IntelligenceModeIndicator } from '@/components/StatusBar'
 import { GitOperationIndicator } from '@/components/StatusBar'
 import type { IndexingProgress, LanguageServerStatus } from '@/types/intelligence'
@@ -382,6 +383,7 @@ const basePanelItems: SidebarPanelItem[] = [
   { id: 'git', icon: 'source', label: '源代码管理' },
   { id: 'search', icon: 'search', label: '搜索' },
   { id: 'debug', icon: 'bug-report', label: '运行和调试' },
+  { id: 'agent', icon: 'smart-toy', label: 'Claude Code' },
   { id: 'todos', icon: 'checklist', label: 'TODO' },
   { id: 'commitAnalysis', icon: 'analytics', label: '提交分析' },
   { id: 'fileHistory', icon: 'history', label: '文件历史' },
@@ -749,6 +751,9 @@ onUnmounted(() => {
 
       <!-- 调试面板 -->
       <DebugSidebarPanel v-else-if="activeSidebarPanel === 'debug'" />
+
+      <!-- Agent (Claude Code) 面板 -->
+      <AgentPanel v-else-if="activeSidebarPanel === 'agent'" />
 
       <!-- TODO 面板 -->
       <TodoPanel v-else-if="activeSidebarPanel === 'todos'" />

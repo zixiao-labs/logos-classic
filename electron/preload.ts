@@ -2864,6 +2864,49 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('memory:pressure', handler)
       return () => ipcRenderer.removeListener('memory:pressure', handler)
     }
+  },
+
+  // ============ Agent (Claude Code) ============
+  agent: {
+    /** Create/reuse a session for the given workspace folder */
+    getSession: (workspaceFolder: string): Promise<string> =>
+      ipcRenderer.invoke('agent:get-session', workspaceFolder),
+
+    /** Reset session history (start a fresh conversation) */
+    resetSession: (workspaceFolder: string): Promise<void> =>
+      ipcRenderer.invoke('agent:reset-session', workspaceFolder),
+
+    /** Abort the currently running generation */
+    abort: (): Promise<void> =>
+      ipcRenderer.invoke('agent:abort'),
+
+    /** Send a user message; streaming events arrive via onEvent */
+    sendMessage: (
+      workspaceFolder: string,
+      message: string,
+      settings: {
+        apiBaseUrl?: string
+        apiKey?: string
+        model?: string
+        permissionMode?: string
+        claudeExecutable?: string
+      }
+    ): Promise<void> =>
+      ipcRenderer.invoke('agent:send-message', workspaceFolder, message, settings),
+
+    /** Subscribe to streaming events from Claude Code */
+    onEvent: (callback: (event: unknown) => void): (() => void) => {
+      const handler = (_: Electron.IpcRendererEvent, event: unknown) => callback(event)
+      ipcRenderer.on('agent:event', handler)
+      return () => ipcRenderer.removeListener('agent:event', handler)
+    },
+
+    /** Subscribe to completion/error signal (fires once per sendMessage) */
+    onDone: (callback: (result: { error: string | null }) => void): (() => void) => {
+      const handler = (_: Electron.IpcRendererEvent, result: { error: string | null }) => callback(result)
+      ipcRenderer.on('agent:done', handler)
+      return () => ipcRenderer.removeListener('agent:done', handler)
+    }
   }
 })
 
@@ -3882,6 +3925,26 @@ declare global {
         onTerminalExit: (callback: (data: { connectionId: string; terminalId: string; exitCode?: number }) => void) => () => void
         onPortForwardChanged: (callback: (data: { forwardId: string; state: string; error?: string }) => void) => () => void
         onFileChanged: (callback: (data: { connectionId: string; type: 'created' | 'changed' | 'deleted'; path: string; isDirectory: boolean }) => void) => () => void
+      }
+
+      // Agent (Claude Code)
+      agent: {
+        getSession: (workspaceFolder: string) => Promise<string>
+        resetSession: (workspaceFolder: string) => Promise<void>
+        abort: () => Promise<void>
+        sendMessage: (
+          workspaceFolder: string,
+          message: string,
+          settings: {
+            apiBaseUrl?: string
+            apiKey?: string
+            model?: string
+            permissionMode?: string
+            claudeExecutable?: string
+          }
+        ) => Promise<void>
+        onEvent: (callback: (event: unknown) => void) => () => void
+        onDone: (callback: (result: { error: string | null }) => void) => () => void
       }
     }
   }
