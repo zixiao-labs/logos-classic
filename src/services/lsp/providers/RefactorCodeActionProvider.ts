@@ -7,6 +7,8 @@ import * as monaco from 'monaco-editor'
 import { daemonService } from '@/services/language/DaemonLanguageService'
 
 // Code Action Kind constants
+// TODO: Replace with monaco.languages.CodeActionKind static members once Monaco
+// exposes them in its public API (currently `kind` fields are typed as `string`).
 const CODE_ACTION_KIND = {
   Refactor: 'refactor',
   RefactorExtract: 'refactor.extract',

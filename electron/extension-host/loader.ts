@@ -36,7 +36,7 @@ interface ExtensionContext {
   extensionUri: unknown
   globalState: { get: <T>(key: string, defaultValue?: T) => T | undefined; update: (key: string, value: unknown) => Promise<void> }
   workspaceState: { get: <T>(key: string, defaultValue?: T) => T | undefined; update: (key: string, value: unknown) => Promise<void> }
-  secrets: { get: (key: string) => Promise<string | undefined>; store: (key: string, value: string) => Promise<void>; delete: (key: string) => Promise<void> }
+  secrets: { get: (key: string) => Promise<string | undefined>; store: (key: string, value: string) => Promise<void>; delete: (key: string) => Promise<void>; onDidChange: (listener: (e: { key: string }) => void) => { dispose(): void } }
   asAbsolutePath: (relativePath: string) => string
   environmentVariableCollection: EnvironmentVariableCollection
   globalEnvironmentVariableCollection: EnvironmentVariableCollection
