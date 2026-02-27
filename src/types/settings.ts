@@ -57,20 +57,6 @@ export interface LSPSettings {
   mode: 'basic' | 'smart'
 }
 
-/** Agent (Claude Code) 设置 */
-export interface AgentSettings {
-  /** 自定义 Anthropic API 基础 URL（代理）。留空使用默认值或 ANTHROPIC_BASE_URL 环境变量 */
-  apiBaseUrl: string
-  /** API 密钥覆盖。留空则继承 shell 环境变量 ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN */
-  apiKey: string
-  /** 模型别名或完整模型 ID（如 "sonnet"、"claude-sonnet-4-6"）。留空使用 Claude Code 默认值 */
-  model: string
-  /** claude 进程的权限模式 */
-  permissionMode: 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan' | 'dontAsk'
-  /** claude 可执行文件路径覆盖。留空使用 PATH 中的 claude */
-  claudeExecutable: string
-}
-
 /** 应用设置 */
 export interface AppSettings {
   /** 编辑器设置 */
@@ -81,8 +67,6 @@ export interface AppSettings {
   telemetry: TelemetrySettings
   /** LSP 设置 */
   lsp: LSPSettings
-  /** Agent (Claude Code) 设置 */
-  agent: AgentSettings
   /** 界面语言 */
   language: 'system' | 'zh-CN' | 'en-US'
 }
@@ -123,22 +107,12 @@ export const DEFAULT_LSP_SETTINGS: LSPSettings = {
 /** 默认语言设置 */
 export const DEFAULT_LANGUAGE: 'system' | 'zh-CN' | 'en-US' = 'system'
 
-/** 默认 Agent 设置 */
-export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
-  apiBaseUrl: '',
-  apiKey: '',
-  model: '',
-  permissionMode: 'bypassPermissions',
-  claudeExecutable: ''
-}
-
 /** 默认应用设置 */
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   editor: DEFAULT_EDITOR_SETTINGS,
   devops: DEFAULT_DEVOPS_SETTINGS,
   telemetry: DEFAULT_TELEMETRY_SETTINGS,
   lsp: DEFAULT_LSP_SETTINGS,
-  agent: DEFAULT_AGENT_SETTINGS,
   language: DEFAULT_LANGUAGE
 }
 
