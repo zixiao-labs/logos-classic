@@ -991,9 +991,9 @@ export function getDebugService(getMainWindow: () => BrowserWindow | null): Debu
   return debugServiceInstance
 }
 
-export function cleanupDebugService(): void {
+export async function cleanupDebugService(): Promise<void> {
   if (debugServiceInstance) {
-    debugServiceInstance.cleanup()
+    await debugServiceInstance.cleanup()
     debugServiceInstance = null
   }
 }

@@ -299,21 +299,35 @@ app.on('window-all-closed', () => {
 })
 
 // 应用退出前清理
-app.on('before-quit', async () => {
-  // 清理文件监听器
+let isCleaningUp = false
+app.on('before-quit', (event) => {
+  if (isCleaningUp) return // 清理完成后第二次调用，放行
+
+  event.preventDefault()
+  isCleaningUp = true
+
+  // 同步清理
   cleanupFileWatchers()
-  // 清理终端
   cleanupTerminals()
-  // 清理调试会话
-  cleanupDebugService()
-  // 清理远程连接
   cleanupRemoteConnections()
-  // 清理语言守护进程
-  await cleanupLanguageDaemon()
-  await getLSPServerManager().stopAll()
-  await cleanupExtensionHost()
-  // 清理 WASM 扩展
-  await cleanupWasmExtensions()
+
+  // 异步清理，完成后退出
+  const asyncCleanup = Promise.all([
+    cleanupDebugService(),
+    cleanupLanguageDaemon(),
+    getLSPServerManager().stopAll(),
+    cleanupExtensionHost(),
+    cleanupWasmExtensions(),
+  ])
+
+  // 硬超时: 即使清理挂起也确保退出
+  const hardTimeout = new Promise<void>(resolve => setTimeout(resolve, 8000))
+
+  Promise.race([asyncCleanup, hardTimeout])
+    .catch(err => console.error('[Cleanup] Error during shutdown:', err))
+    .finally(() => {
+      app.quit()
+    })
 })
 
 // 处理未捕获的异常

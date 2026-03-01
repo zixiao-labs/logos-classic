@@ -224,6 +224,8 @@ export class LSPServerManager {
     const state = this.servers.get(resolvedId)
     if (!state || !state.process) return
 
+    const proc = state.process
+
     try {
       // 发送 shutdown 请求
       await this.sendRequest(resolvedId, 'shutdown', null, 5000)
@@ -233,16 +235,19 @@ export class LSPServerManager {
       // 忽略错误，强制终止
     }
 
-    // 等待一小段时间后强制终止
-    setTimeout(() => {
-      if (state.process && !state.process.killed) {
-        state.process.kill('SIGKILL')
-      }
-    }, 1000)
-
     state.process = null
     state.status = 'stopped'
     this.notifyStatusChange(resolvedId, 'stopped')
+
+    // 强制终止: 使用捕获的引用而非 state.process
+    if (!proc.killed) {
+      proc.kill()
+      setTimeout(() => {
+        if (!proc.killed) {
+          proc.kill('SIGKILL')
+        }
+      }, 1000)
+    }
   }
 
   /**
