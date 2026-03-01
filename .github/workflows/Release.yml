@@ -139,11 +139,77 @@ jobs:
         run: |
           LAST_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
           if [ -n "$LAST_TAG" ]; then
-            CHANGELOG=$(git log ${LAST_TAG}..HEAD --pretty=format:"- %s (%h)" --no-merges)
+            RANGE="${LAST_TAG}..HEAD"
           else
-            CHANGELOG=$(git log --pretty=format:"- %s (%h)" --no-merges -20)
+            RANGE="HEAD~20..HEAD"
           fi
-          echo "$CHANGELOG" > changelog.txt
+
+          # Collect commits grouped by Conventional Commits type
+          declare -A SECTIONS
+          SECTIONS=(
+            ["feat"]=""
+            ["fix"]=""
+            ["perf"]=""
+            ["refactor"]=""
+            ["docs"]=""
+            ["test"]=""
+            ["other"]=""
+          )
+          declare -A LABELS
+          LABELS=(
+            ["feat"]="Features"
+            ["fix"]="Bug Fixes"
+            ["perf"]="Performance"
+            ["refactor"]="Refactoring"
+            ["docs"]="Documentation"
+            ["test"]="Tests"
+            ["other"]="Other Changes"
+          )
+
+          BREAKING=""
+
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            HASH=$(echo "$line" | awk '{print $1}')
+            MSG=$(echo "$line" | cut -d' ' -f2-)
+
+            # Check for breaking change marker
+            if echo "$MSG" | grep -qE '^[a-z]+(\(.+\))?!:'; then
+              BREAKING="${BREAKING}- ${MSG} (${HASH})"$'\n'
+            fi
+
+            # Extract type from conventional commit
+            TYPE=$(echo "$MSG" | grep -oE '^[a-z]+' | head -1)
+
+            case "$TYPE" in
+              feat)     SECTIONS["feat"]+="- ${MSG} (${HASH})"$'\n' ;;
+              fix)      SECTIONS["fix"]+="- ${MSG} (${HASH})"$'\n' ;;
+              perf)     SECTIONS["perf"]+="- ${MSG} (${HASH})"$'\n' ;;
+              refactor) SECTIONS["refactor"]+="- ${MSG} (${HASH})"$'\n' ;;
+              docs)     SECTIONS["docs"]+="- ${MSG} (${HASH})"$'\n' ;;
+              test)     SECTIONS["test"]+="- ${MSG} (${HASH})"$'\n' ;;
+              chore|ci|build|style) ;; # skip noise
+              *)        SECTIONS["other"]+="- ${MSG} (${HASH})"$'\n' ;;
+            esac
+          done < <(git log ${RANGE} --pretty=format:"%h %s" --no-merges)
+
+          # Build changelog
+          {
+            if [ -n "$BREAKING" ]; then
+              echo "## Breaking Changes"
+              echo "$BREAKING"
+            fi
+
+            for KEY in feat fix perf refactor docs test other; do
+              if [ -n "${SECTIONS[$KEY]}" ]; then
+                echo "### ${LABELS[$KEY]}"
+                echo "${SECTIONS[$KEY]}"
+              fi
+            done
+
+            echo "---"
+            echo "*Full changelog: https://github.com/${{ github.repository }}/compare/${LAST_TAG:-$(git rev-list --max-parents=0 HEAD | head -1)}...v${{ needs.build.outputs.version }}*"
+          } > changelog.txt
 
       - name: Publish draft release
         env:
