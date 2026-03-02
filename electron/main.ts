@@ -17,6 +17,7 @@ import { registerLSPHandlers, getLSPServerManager } from './services/lspServerMa
 import { registerMemoryMonitorHandlers } from './services/memoryMonitorService'
 import { registerExtensionHandlers, cleanupExtensionHost, createDebugAdapterDescriptorFromExtension } from './services/extensionService'
 import { registerWasmExtensionHandlers, cleanupWasmExtensions } from './services/wasmExtensionService'
+import { registerAcpHandlers, cleanupAcpClients } from './services/acpService'
 import { setExtensionHostDescriptorResolver } from './services/debug/adapters/adapterManager'
 
 // 环境变量
@@ -254,6 +255,9 @@ function registerAllHandlers() {
   // ============ WASM 扩展系统 ============
   registerWasmExtensionHandlers(getMainWindow)
 
+  // ============ ACP (Agent Client Protocol) ============
+  registerAcpHandlers(getMainWindow)
+
   // ============ 遥测控制 ============
   ipcMain.handle('telemetry:enable', () => {
     enableSentry()
@@ -318,6 +322,7 @@ app.on('before-quit', (event) => {
     getLSPServerManager().stopAll(),
     cleanupExtensionHost(),
     cleanupWasmExtensions(),
+    cleanupAcpClients(),
   ])
 
   // 硬超时: 即使清理挂起也确保退出
