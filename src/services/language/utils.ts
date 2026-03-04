@@ -5,6 +5,7 @@
 
 import { DAEMON_EXTENSION_MAP, DAEMON_SUPPORTED_LANGUAGES } from '@/types/daemon'
 import type { DaemonSupportedLanguage } from '@/types/daemon'
+import { WASM_EXCLUSIVE_EXTENSION_MAP } from './wasmLanguages'
 
 /**
  * 获取文件扩展名 (不依赖 Node.js path 模块)
@@ -64,11 +65,20 @@ export function getLanguageId(filePath: string): string {
 }
 
 /**
+ * 判断文件是否应使用 WASM 语言服务
+ */
+export function isWasmLanguage(filePath: string): boolean {
+  const ext = getExtension(filePath)
+  return ext in WASM_EXCLUSIVE_EXTENSION_MAP
+}
+
+/**
  * 获取语言服务类型
  */
-export function getLanguageServiceType(filePath: string): 'daemon' | 'native' | 'none' {
+export function getLanguageServiceType(filePath: string): 'daemon' | 'native' | 'wasm' | 'none' {
   if (isDaemonLanguage(filePath)) return 'daemon'
   if (isNativeLanguage(filePath)) return 'native'
+  if (isWasmLanguage(filePath)) return 'wasm'
   return 'none'
 }
 

@@ -5,11 +5,12 @@
 
 import * as monaco from 'monaco-editor'
 import { daemonService } from '@/services/language/DaemonLanguageService'
+import { getWasmLanguageService } from '../WasmLanguageService'
 
 export class HoverProvider implements monaco.languages.HoverProvider {
-  private mode: 'ipc' | 'daemon'
+  private mode: 'ipc' | 'daemon' | 'wasm'
 
-  constructor(mode: 'ipc' | 'daemon' = 'ipc') {
+  constructor(mode: 'ipc' | 'daemon' | 'wasm' = 'ipc') {
     this.mode = mode
   }
 
@@ -25,6 +26,8 @@ export class HoverProvider implements monaco.languages.HoverProvider {
     try {
       if (this.mode === 'daemon') {
         return this.provideDaemonHover(filePath, position, token)
+      } else if (this.mode === 'wasm') {
+        return this.provideWasmHover(filePath, position, token)
       } else {
         return this.provideIpcHover(filePath, position, token)
       }
@@ -99,6 +102,58 @@ export class HoverProvider implements monaco.languages.HoverProvider {
             hover.range.startColumn + 1,
             hover.range.endLine + 1,
             hover.range.endColumn + 1
+          )
+        : undefined,
+    }
+  }
+
+  private async provideWasmHover(
+    filePath: string,
+    position: monaco.Position,
+    token: monaco.CancellationToken
+  ): Promise<monaco.languages.Hover | null> {
+    const wasmService = getWasmLanguageService()
+    if (!wasmService.isReady()) return null
+
+    // WASM LSP uses 0-indexed line/character
+    const hover = await wasmService.getHover(
+      filePath,
+      position.lineNumber - 1,
+      position.column - 1
+    )
+
+    if (token.isCancellationRequested) return null
+    if (!hover) return null
+
+    // Normalize contents to Monaco IMarkdownString[]
+    const contents: monaco.IMarkdownString[] = []
+    if (typeof hover.contents === 'string') {
+      contents.push({ value: hover.contents, isTrusted: true })
+    } else if (Array.isArray(hover.contents)) {
+      for (const c of hover.contents) {
+        if (typeof c === 'string') {
+          contents.push({ value: c, isTrusted: true })
+        } else {
+          contents.push({
+            value: `\`\`\`${c.language}\n${c.value}\n\`\`\``,
+            isTrusted: true
+          })
+        }
+      }
+    } else if ('kind' in hover.contents) {
+      contents.push({ value: hover.contents.value, isTrusted: true })
+    }
+
+    if (contents.length === 0) return null
+
+    return {
+      contents,
+      range: hover.range
+        ? new monaco.Range(
+            hover.range.start.line + 1,
+            hover.range.start.character + 1,
+            hover.range.end.line + 1,
+            hover.range.end.character + 1
           )
         : undefined,
     }

@@ -15,10 +15,13 @@ import { SignatureHelpProvider } from './providers/SignatureHelpProvider'
 import { RenameProvider } from './providers/RenameProvider'
 import { InlayHintsProvider } from './providers/InlayHintsProvider'
 import { RefactorCodeActionProvider } from './providers/RefactorCodeActionProvider'
+import { DocumentSymbolProvider } from './providers/DocumentSymbolProvider'
 import { DiagnosticsManager } from './DiagnosticsManager'
 import { getLSPClientService } from './LSPClientService'
+import { getWasmLanguageService } from './WasmLanguageService'
 import { daemonService } from '@/services/language/DaemonLanguageService'
-import { isDaemonLanguage, isNativeLanguage } from '@/services/language/utils'
+import { isDaemonLanguage, isNativeLanguage, isWasmLanguage } from '@/services/language/utils'
+import { WASM_EXCLUSIVE_LANGUAGES } from '@/services/language/wasmLanguages'
 import type { LanguageServerStatus } from '@/types/intelligence'
 
 /** 智能模式 */
@@ -65,6 +68,15 @@ const EXT_TO_LANGUAGE: Record<string, string> = {
   '.hxx': 'cpp',
   '.hh': 'cpp',
   '.java': 'java',
+  // WASM-exclusive languages
+  '.kt': 'kotlin',
+  '.kts': 'kotlin',
+  '.swift': 'swift',
+  '.hs': 'haskell',
+  '.lhs': 'haskell',
+  '.zig': 'zig',
+  '.cs': 'csharp',
+  '.vue': 'vue',
 }
 
 export class IntelligenceManager {
@@ -76,6 +88,7 @@ export class IntelligenceManager {
   private fileVersions: Map<string, number> = new Map()
   private statusListenerCleanup: (() => void) | null = null
   private daemonInitialized = false
+  private wasmInitialized = false
 
   /** 当前模式 */
   private currentMode: IntelligenceMode = 'smart'
@@ -364,6 +377,11 @@ export class IntelligenceManager {
       console.warn('[IntelligenceManager] Daemon initialization skipped:', error?.message || error)
     })
 
+    // 初始化 WASM 语言服务 (non-blocking)
+    this.initializeWasm().catch(error => {
+      console.warn('[IntelligenceManager] WASM initialization skipped:', error?.message || error)
+    })
+
     console.log('[IntelligenceManager] Smart Mode initialized')
   }
 
@@ -410,6 +428,68 @@ export class IntelligenceManager {
   }
 
   /**
+   * 异步初始化 WASM 语言服务
+   */
+  private async initializeWasm(): Promise<void> {
+    try {
+      const wasmService = getWasmLanguageService()
+      await wasmService.initialize()
+      this.wasmInitialized = true
+      console.log('[IntelligenceManager] WASM initialized')
+
+      // 注册 WASM-exclusive 语言的 Provider
+      for (const languageId of WASM_EXCLUSIVE_LANGUAGES) {
+        this.registerProvidersForLanguage(languageId, 'wasm')
+      }
+
+      // 设置 WASM 诊断监听
+      this.setupWasmDiagnostics()
+    } catch (error) {
+      console.error('[IntelligenceManager] WASM initialization failed:', error)
+      this.wasmInitialized = false
+    }
+  }
+
+  /**
+   * 监听 WASM 诊断并应用到 Monaco models
+   */
+  private setupWasmDiagnostics(): void {
+    const wasmService = getWasmLanguageService()
+    wasmService.onDiagnostics((uri, diagnostics) => {
+      const filePath = uri.replace('file://', '')
+      const models = monaco.editor.getModels()
+      const model = models.find(m => m.uri.fsPath === filePath)
+      if (!model) return
+
+      const markers: monaco.editor.IMarkerData[] = diagnostics.map(d => ({
+        severity: this.lspSeverityToMonaco(d.severity),
+        startLineNumber: d.range.start.line + 1,
+        startColumn: d.range.start.character + 1,
+        endLineNumber: d.range.end.line + 1,
+        endColumn: d.range.end.character + 1,
+        message: d.message,
+        code: d.code?.toString(),
+        source: d.source || 'wasm-lsp',
+      }))
+
+      monaco.editor.setModelMarkers(model, 'wasm-lsp', markers)
+    })
+  }
+
+  /**
+   * 将 LSP severity (1-4) 转换为 Monaco MarkerSeverity
+   */
+  private lspSeverityToMonaco(severity?: number): monaco.MarkerSeverity {
+    switch (severity) {
+      case 1: return monaco.MarkerSeverity.Error
+      case 2: return monaco.MarkerSeverity.Warning
+      case 3: return monaco.MarkerSeverity.Info
+      case 4: return monaco.MarkerSeverity.Hint
+      default: return monaco.MarkerSeverity.Error
+    }
+  }
+
+  /**
    * 打开项目
    */
   async openProject(rootPath: string): Promise<void> {
@@ -436,7 +516,7 @@ export class IntelligenceManager {
   /**
    * 为指定语言注册所有 Provider (Smart 模式)
    */
-  private registerProvidersForLanguage(languageId: string, mode: 'ipc' | 'daemon'): void {
+  private registerProvidersForLanguage(languageId: string, mode: 'ipc' | 'daemon' | 'wasm'): void {
     // 补全 Provider
     this.disposables.push(
       monaco.languages.registerCompletionItemProvider(
@@ -479,13 +559,15 @@ export class IntelligenceManager {
       )
     }
 
-    // 重命名 Provider
-    this.disposables.push(
-      monaco.languages.registerRenameProvider(
-        languageId,
-        new RenameProvider(mode)
+    // 重命名 Provider (WASM does not support rename)
+    if (mode !== 'wasm') {
+      this.disposables.push(
+        monaco.languages.registerRenameProvider(
+          languageId,
+          new RenameProvider(mode)
+        )
       )
-    )
+    }
 
     // Code Action Provider for Refactoring (仅 Smart Mode 的 daemon 语言支持)
     if (mode === 'daemon') {
@@ -506,6 +588,16 @@ export class IntelligenceManager {
         )
       )
     }
+
+    // Document Symbol Provider (仅 WASM 模式)
+    if (mode === 'wasm') {
+      this.disposables.push(
+        monaco.languages.registerDocumentSymbolProvider(
+          languageId,
+          new DocumentSymbolProvider()
+        )
+      )
+    }
   }
 
   /**
@@ -513,6 +605,15 @@ export class IntelligenceManager {
    */
   syncFile(filePath: string, content: string): void {
     if (!this.isSupported(filePath)) return
+
+    // WASM-exclusive languages: route to WASM service
+    if (this.isWasmLanguage(filePath)) {
+      if (this.wasmInitialized) {
+        const wasmService = getWasmLanguageService()
+        wasmService.updateDocument(filePath, content)
+      }
+      return
+    }
 
     // Smart 模式: 使用原有逻辑
     if (this.isDaemonLanguage(filePath)) {
@@ -539,6 +640,17 @@ export class IntelligenceManager {
   openFile(filePath: string, content: string): void {
     if (!this.isSupported(filePath)) return
 
+    // WASM-exclusive languages: route to WASM service
+    if (this.isWasmLanguage(filePath)) {
+      if (this.wasmInitialized) {
+        const ext = filePath.substring(filePath.lastIndexOf('.'))
+        const languageId = EXT_TO_LANGUAGE[ext] || 'plaintext'
+        const wasmService = getWasmLanguageService()
+        wasmService.openDocument(filePath, content, languageId)
+      }
+      return
+    }
+
     // Smart 模式: 使用 Daemon
     if (this.isDaemonLanguage(filePath) && this.daemonInitialized) {
       const ext = filePath.substring(filePath.lastIndexOf('.'))
@@ -560,6 +672,15 @@ export class IntelligenceManager {
    */
   closeFile(filePath: string): void {
     this.fileVersions.delete(filePath)
+
+    // WASM-exclusive languages: route to WASM service
+    if (this.isWasmLanguage(filePath)) {
+      if (this.wasmInitialized) {
+        const wasmService = getWasmLanguageService()
+        wasmService.closeDocument(filePath)
+      }
+      return
+    }
 
     // Smart 模式
     if (this.isDaemonLanguage(filePath)) {
@@ -634,6 +755,13 @@ export class IntelligenceManager {
   }
 
   /**
+   * 检查文件是否是 WASM-exclusive 语言
+   */
+  isWasmLanguage(filePath: string): boolean {
+    return isWasmLanguage(filePath)
+  }
+
+  /**
    * 获取 Daemon 服务实例 (供 Provider 使用)
    */
   getDaemonService() {
@@ -683,6 +811,11 @@ export class IntelligenceManager {
     if (this.daemonInitialized) {
       daemonService.dispose()
       this.daemonInitialized = false
+    }
+    if (this.wasmInitialized) {
+      const wasmService = getWasmLanguageService()
+      wasmService.dispose()
+      this.wasmInitialized = false
     }
   }
 

@@ -4,6 +4,7 @@ import vue from '@vitejs/plugin-vue'
 import electron from 'vite-plugin-electron'
 import renderer from 'vite-plugin-electron-renderer'
 import monacoEditor from 'vite-plugin-monaco-editor'
+import { viteStaticCopy } from 'vite-plugin-static-copy'
 import { resolve } from 'path'
 
 const isCI = Boolean(process.env.CI) || process.env.GITHUB_ACTIONS === 'true'
@@ -15,7 +16,22 @@ const sentryPlugin = isCI
   : null
 
 export default defineConfig({
-  plugins: [vue({
+  plugins: [viteStaticCopy({
+    targets: [
+      {
+        src: 'node_modules/logos-languageserver/dist/worker.js',
+        dest: 'wasm-lsp'
+      },
+      {
+        src: 'node_modules/logos-languageserver/dist/logos_ls_wasm.js',
+        dest: 'wasm-lsp'
+      },
+      {
+        src: 'node_modules/logos-languageserver/dist/logos_ls_wasm_bg.wasm',
+        dest: 'wasm-lsp'
+      }
+    ]
+  }), vue({
     template: {
       compilerOptions: {
         // 将 mdui- 开头的标签视为自定义元素
