@@ -21,6 +21,7 @@ import TodoPanel from '@/components/Analysis/TodoPanel.vue'
 import CommitAnalysisPanel from '@/components/Analysis/CommitAnalysisPanel.vue'
 import { FileHistoryPanel } from '@/components/GitLens/FileHistory'
 import ExtensionsPanel from '@/components/Extensions/ExtensionsPanel.vue'
+import { AgentPanel } from '@/components/Agent'
 import ExtensionViewPanel from '@/components/Extensions/ExtensionViewPanel.vue'
 import TelemetryConsentDialog from '@/components/TelemetryConsentDialog.vue'
 import LSPSetupDialog from '@/components/LSPSetupDialog.vue'
@@ -61,6 +62,7 @@ import '@mdui/icons/analytics.js'
 import '@mdui/icons/bug-report.js'
 import '@mdui/icons/history.js'
 import '@mdui/icons/extension.js'
+import '@mdui/icons/smart-toy.js'
 import '@mdui/icons/cloud.js'
 
 
@@ -385,6 +387,7 @@ const basePanelItems: SidebarPanelItem[] = [
   { id: 'todos', icon: 'checklist', label: 'TODO' },
   { id: 'commitAnalysis', icon: 'analytics', label: '提交分析' },
   { id: 'fileHistory', icon: 'history', label: '文件历史' },
+  { id: 'agent', icon: 'smart-toy', label: 'AI 助手' },
   { id: 'extensions', icon: 'extension', label: '扩展' }
 ]
 
@@ -702,6 +705,7 @@ onUnmounted(() => {
           <mdui-icon-checklist v-else-if="panel.icon === 'checklist'"></mdui-icon-checklist>
           <mdui-icon-analytics v-else-if="panel.icon === 'analytics'"></mdui-icon-analytics>
           <mdui-icon-history v-else-if="panel.icon === 'history'"></mdui-icon-history>
+          <mdui-icon-smart-toy v-else-if="panel.icon === 'smart-toy'"></mdui-icon-smart-toy>
           <mdui-icon-extension v-else-if="panel.icon === 'extension'"></mdui-icon-extension>
         </mdui-button-icon>
       </div>
@@ -765,6 +769,9 @@ onUnmounted(() => {
 
       <!-- Extensions 面板 -->
       <ExtensionsPanel v-else-if="activeSidebarPanel === 'extensions'" />
+
+      <!-- AI Agent 面板 -->
+      <AgentPanel v-else-if="activeSidebarPanel === 'agent'" />
 
       <!-- Extension Views -->
       <ExtensionViewPanel v-else-if="activeExtensionContainerId" :container-id="activeExtensionContainerId" />

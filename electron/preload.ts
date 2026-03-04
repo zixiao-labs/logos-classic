@@ -2864,6 +2864,61 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('memory:pressure', handler)
       return () => ipcRenderer.removeListener('memory:pressure', handler)
     }
+  },
+
+  // ============ ACP (Agent Client Protocol) ============
+  acp: {
+    loadConfig: (workspacePath: string): Promise<string[]> =>
+      ipcRenderer.invoke('acp:loadConfig', workspacePath),
+    startAgent: (agentName: string, workspacePath: string): Promise<void> =>
+      ipcRenderer.invoke('acp:startAgent', agentName, workspacePath),
+    stopAgent: (agentName: string): Promise<void> =>
+      ipcRenderer.invoke('acp:stopAgent', agentName),
+    prompt: (agentName: string, text: string): Promise<{ stopReason: string }> =>
+      ipcRenderer.invoke('acp:prompt', agentName, text),
+    cancel: (agentName: string): Promise<void> =>
+      ipcRenderer.invoke('acp:cancel', agentName),
+    permissionResponse: (requestId: string, outcome: { outcome: 'cancelled' } | { outcome: 'selected'; optionId: string }): Promise<void> =>
+      ipcRenderer.invoke('acp:permissionResponse', requestId, outcome),
+    listRegistryAgents: (): Promise<Array<{ id: string; name: string; version: string; description?: string }>> =>
+      ipcRenderer.invoke('acp:listRegistryAgents'),
+
+    // 事件监听
+    onMessageChunk: (callback: (data: { agentName: string; content: { type: string; text?: string } }) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, data: { agentName: string; content: { type: string; text?: string } }) => callback(data)
+      ipcRenderer.on('acp:messageChunk', handler)
+      return () => ipcRenderer.removeListener('acp:messageChunk', handler)
+    },
+    onToolCall: (callback: (data: { agentName: string; toolCallId: string; title: string; kind?: string; status?: string; content?: unknown[]; locations?: unknown[] }) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, data: { agentName: string; toolCallId: string; title: string; kind?: string; status?: string; content?: unknown[]; locations?: unknown[] }) => callback(data)
+      ipcRenderer.on('acp:toolCall', handler)
+      return () => ipcRenderer.removeListener('acp:toolCall', handler)
+    },
+    onToolCallUpdate: (callback: (data: { agentName: string; toolCallId: string; title?: string; kind?: string; status?: string; content?: unknown[]; locations?: unknown[] }) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, data: { agentName: string; toolCallId: string; title?: string; kind?: string; status?: string; content?: unknown[]; locations?: unknown[] }) => callback(data)
+      ipcRenderer.on('acp:toolCallUpdate', handler)
+      return () => ipcRenderer.removeListener('acp:toolCallUpdate', handler)
+    },
+    onPlan: (callback: (data: { agentName: string; entries: Array<{ content: string; priority: string; status: string }> }) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, data: { agentName: string; entries: Array<{ content: string; priority: string; status: string }> }) => callback(data)
+      ipcRenderer.on('acp:plan', handler)
+      return () => ipcRenderer.removeListener('acp:plan', handler)
+    },
+    onPromptComplete: (callback: (data: { agentName: string; stopReason: string }) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, data: { agentName: string; stopReason: string }) => callback(data)
+      ipcRenderer.on('acp:promptComplete', handler)
+      return () => ipcRenderer.removeListener('acp:promptComplete', handler)
+    },
+    onPermissionRequest: (callback: (data: { requestId: string; toolCall: { toolCallId?: string; title?: string; kind?: string; status?: string }; options: Array<{ optionId: string; name: string; kind: string }>; sessionId: string }) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, data: { requestId: string; toolCall: { toolCallId?: string; title?: string; kind?: string; status?: string }; options: Array<{ optionId: string; name: string; kind: string }>; sessionId: string }) => callback(data)
+      ipcRenderer.on('acp:permissionRequest', handler)
+      return () => ipcRenderer.removeListener('acp:permissionRequest', handler)
+    },
+    onAgentStatus: (callback: (data: { agentName: string; status: string }) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, data: { agentName: string; status: string }) => callback(data)
+      ipcRenderer.on('acp:agentStatus', handler)
+      return () => ipcRenderer.removeListener('acp:agentStatus', handler)
+    }
   }
 })
 
@@ -3882,6 +3937,25 @@ declare global {
         onTerminalExit: (callback: (data: { connectionId: string; terminalId: string; exitCode?: number }) => void) => () => void
         onPortForwardChanged: (callback: (data: { forwardId: string; state: string; error?: string }) => void) => () => void
         onFileChanged: (callback: (data: { connectionId: string; type: 'created' | 'changed' | 'deleted'; path: string; isDirectory: boolean }) => void) => () => void
+      }
+
+      // ACP (Agent Client Protocol)
+      acp: {
+        loadConfig: (workspacePath: string) => Promise<string[]>
+        startAgent: (agentName: string, workspacePath: string) => Promise<void>
+        stopAgent: (agentName: string) => Promise<void>
+        prompt: (agentName: string, text: string) => Promise<{ stopReason: string }>
+        cancel: (agentName: string) => Promise<void>
+        permissionResponse: (requestId: string, outcome: { outcome: 'cancelled' } | { outcome: 'selected'; optionId: string }) => Promise<void>
+        listRegistryAgents: () => Promise<Array<{ id: string; name: string; version: string; description?: string }>>
+        onMessageChunk: (callback: (data: { agentName: string; content: { type: string; text?: string } }) => void) => () => void
+        onToolCall: (callback: (data: { agentName: string; toolCallId: string; title: string; kind?: string; status?: string; content?: unknown[]; locations?: unknown[] }) => void) => () => void
+        onToolCallUpdate: (callback: (data: { agentName: string; toolCallId: string; title?: string; kind?: string; status?: string; content?: unknown[]; locations?: unknown[] }) => void) => () => void
+        onPlan: (callback: (data: { agentName: string; entries: Array<{ content: string; priority: string; status: string }> }) => void) => () => void
+        onPromptComplete: (callback: (data: { agentName: string; stopReason: string }) => void) => () => void
+        onProcessEvent: (callback: (data: { agentName: string; event: string; code?: number | null; signal?: string | null; message?: string }) => void) => () => void
+        onPermissionRequest: (callback: (data: { requestId: string; toolCall: any; options: Array<{ optionId: string; name: string; kind: string }>; sessionId: string }) => void) => () => void
+        onAgentStatus: (callback: (data: { agentName: string; status: string }) => void) => () => void
       }
     }
   }
