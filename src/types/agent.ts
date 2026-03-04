@@ -84,6 +84,5 @@ export interface AgentInfo {
 }
 
 /** Agent 设置 (存储在 AppSettings) */
-export interface AgentSettings {
-  configPath: string
-}
+// eslint-disable-next-line @typescript-eslint/no-empty-interface
+export interface AgentSettings {}

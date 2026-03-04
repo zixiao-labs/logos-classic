@@ -2890,17 +2890,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
       return () => ipcRenderer.removeListener('acp:messageChunk', handler)
     },
     onToolCall: (callback: (data: { agentName: string; toolCallId: string; title: string; kind?: string; status?: string; content?: unknown[]; locations?: unknown[] }) => void) => {
-      const handler = (_: Electron.IpcRendererEvent, data: any) => callback(data)
+      const handler = (_: Electron.IpcRendererEvent, data: { agentName: string; toolCallId: string; title: string; kind?: string; status?: string; content?: unknown[]; locations?: unknown[] }) => callback(data)
       ipcRenderer.on('acp:toolCall', handler)
       return () => ipcRenderer.removeListener('acp:toolCall', handler)
     },
     onToolCallUpdate: (callback: (data: { agentName: string; toolCallId: string; title?: string; kind?: string; status?: string; content?: unknown[]; locations?: unknown[] }) => void) => {
-      const handler = (_: Electron.IpcRendererEvent, data: any) => callback(data)
+      const handler = (_: Electron.IpcRendererEvent, data: { agentName: string; toolCallId: string; title?: string; kind?: string; status?: string; content?: unknown[]; locations?: unknown[] }) => callback(data)
       ipcRenderer.on('acp:toolCallUpdate', handler)
       return () => ipcRenderer.removeListener('acp:toolCallUpdate', handler)
     },
     onPlan: (callback: (data: { agentName: string; entries: Array<{ content: string; priority: string; status: string }> }) => void) => {
-      const handler = (_: Electron.IpcRendererEvent, data: any) => callback(data)
+      const handler = (_: Electron.IpcRendererEvent, data: { agentName: string; entries: Array<{ content: string; priority: string; status: string }> }) => callback(data)
       ipcRenderer.on('acp:plan', handler)
       return () => ipcRenderer.removeListener('acp:plan', handler)
     },
@@ -2909,13 +2909,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('acp:promptComplete', handler)
       return () => ipcRenderer.removeListener('acp:promptComplete', handler)
     },
-    onProcessEvent: (callback: (data: { agentName: string; event: string; code?: number | null; signal?: string | null; message?: string }) => void) => {
-      const handler = (_: Electron.IpcRendererEvent, data: any) => callback(data)
-      ipcRenderer.on('acp:processEvent', handler)
-      return () => ipcRenderer.removeListener('acp:processEvent', handler)
-    },
-    onPermissionRequest: (callback: (data: { requestId: string; toolCall: any; options: Array<{ optionId: string; name: string; kind: string }>; sessionId: string }) => void) => {
-      const handler = (_: Electron.IpcRendererEvent, data: any) => callback(data)
+    onPermissionRequest: (callback: (data: { requestId: string; toolCall: { toolCallId?: string; title?: string; kind?: string; status?: string }; options: Array<{ optionId: string; name: string; kind: string }>; sessionId: string }) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, data: { requestId: string; toolCall: { toolCallId?: string; title?: string; kind?: string; status?: string }; options: Array<{ optionId: string; name: string; kind: string }>; sessionId: string }) => callback(data)
       ipcRenderer.on('acp:permissionRequest', handler)
       return () => ipcRenderer.removeListener('acp:permissionRequest', handler)
     },

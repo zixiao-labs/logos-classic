@@ -47,21 +47,12 @@ watch(workspacePath, async (newPath) => {
   }
 })
 
-// 自动滚动到底部
-watch(() => agentStore.messages.length, () => {
-  nextTick(() => {
-    if (messagesContainer.value) {
-      messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight
-    }
-  })
-})
-
-// 流式内容变化时也滚动
+// 自动滚动到底部（消息数量变化或流式内容更新时）
 watch(
   () => {
     const msgs = agentStore.messages
     const last = msgs[msgs.length - 1]
-    return last?.text?.length ?? 0
+    return `${msgs.length}:${last?.text?.length ?? 0}`
   },
   () => {
     nextTick(() => {
@@ -359,6 +350,12 @@ onUnmounted(() => {
 
 <style scoped>
 .agent-panel {
+  --agent-color-success: var(--mdui-color-tertiary, #4caf50);
+  --agent-color-error: var(--mdui-color-error, #f44336);
+  --agent-color-progress: var(--mdui-color-primary, #2196f3);
+  --agent-color-warning: var(--mdui-color-secondary, #ff9800);
+  --agent-color-muted: var(--mdui-color-outline, #9e9e9e);
+
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -429,19 +426,19 @@ onUnmounted(() => {
 }
 
 .status-dot.status-running {
-  background: #4caf50;
+  background: var(--agent-color-success);
 }
 
 .status-dot.status-starting {
-  background: #ff9800;
+  background: var(--agent-color-warning);
 }
 
 .status-dot.status-stopped {
-  background: #9e9e9e;
+  background: var(--agent-color-muted);
 }
 
 .status-dot.status-error {
-  background: #f44336;
+  background: var(--agent-color-error);
 }
 
 /* 空状态 */
@@ -574,23 +571,23 @@ onUnmounted(() => {
 }
 
 .tool-call-status-badge.status-completed {
-  background: rgba(76, 175, 80, 0.15);
-  color: #4caf50;
+  background: color-mix(in srgb, var(--agent-color-success) 15%, transparent);
+  color: var(--agent-color-success);
 }
 
 .tool-call-status-badge.status-failed {
-  background: rgba(244, 67, 54, 0.15);
-  color: #f44336;
+  background: color-mix(in srgb, var(--agent-color-error) 15%, transparent);
+  color: var(--agent-color-error);
 }
 
 .tool-call-status-badge.status-progress {
-  background: rgba(33, 150, 243, 0.15);
-  color: #2196f3;
+  background: color-mix(in srgb, var(--agent-color-progress) 15%, transparent);
+  color: var(--agent-color-progress);
 }
 
 .tool-call-status-badge.status-pending {
-  background: rgba(158, 158, 158, 0.15);
-  color: #9e9e9e;
+  background: color-mix(in srgb, var(--agent-color-muted) 15%, transparent);
+  color: var(--agent-color-muted);
 }
 
 .tool-call-content {
@@ -614,7 +611,7 @@ onUnmounted(() => {
 }
 
 .terminal-content {
-  color: #4caf50;
+  color: var(--agent-color-success);
 }
 
 .tool-locations {
@@ -662,11 +659,11 @@ onUnmounted(() => {
 }
 
 .plan-completed .plan-status-icon {
-  color: #4caf50;
+  color: var(--agent-color-success);
 }
 
 .plan-progress .plan-status-icon {
-  color: #2196f3;
+  color: var(--agent-color-progress);
 }
 
 .plan-pending-dot {

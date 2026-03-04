@@ -34,6 +34,8 @@ const clients = new Map<string, InstanceType<typeof import('yu-acp').AcpClient>>
 const sessions = new Map<string, InstanceType<typeof import('yu-acp').AcpSession>>()
 // 待处理的权限请求回调
 const pendingPermissions = new Map<string, (outcome: import('@agentclientprotocol/sdk').RequestPermissionOutcome) => void>()
+// 缓存的配置（按工作区路径）
+let cachedConfig: { workspacePath: string; config: AcpConfigFile } | null = null
 
 let mainWindowGetter: (() => BrowserWindow | null) | null = null
 
@@ -56,9 +58,13 @@ function slugify(name: string): string {
 }
 
 /**
- * 加载 acp.json 配置文件
+ * 加载 acp.json 配置文件（带缓存）
  */
 async function loadAcpConfig(workspacePath: string): Promise<AcpConfigFile | null> {
+  if (cachedConfig && cachedConfig.workspacePath === workspacePath) {
+    return cachedConfig.config
+  }
+
   const candidates = [
     path.join(workspacePath, 'acp.json'),
     path.join(os.homedir(), '.config', 'logos', 'acp.json')
@@ -69,6 +75,7 @@ async function loadAcpConfig(workspacePath: string): Promise<AcpConfigFile | nul
       const content = await fs.readFile(configPath, 'utf-8')
       const config = JSON.parse(content) as AcpConfigFile
       if (config.agent_servers && typeof config.agent_servers === 'object') {
+        cachedConfig = { workspacePath, config }
         return config
       }
     } catch {
@@ -159,19 +166,27 @@ async function startAgent(agentName: string, workspacePath: string): Promise<voi
     })
   })
 
-  // 设置文件读取处理器
+  // 设置文件读取处理器（限制在工作区内）
   client.setFileReadHandler(async (request) => {
+    const resolved = path.resolve(request.path)
+    if (!resolved.startsWith(workspacePath + path.sep) && resolved !== workspacePath) {
+      return { content: '' }
+    }
     try {
-      const content = await fs.readFile(request.path, 'utf-8')
+      const content = await fs.readFile(resolved, 'utf-8')
       return { content }
     } catch {
       return { content: '' }
     }
   })
 
-  // 设置文件写入处理器
+  // 设置文件写入处理器（限制在工作区内）
   client.setFileWriteHandler(async (request) => {
-    await fs.writeFile(request.path, request.content, 'utf-8')
+    const resolved = path.resolve(request.path)
+    if (!resolved.startsWith(workspacePath + path.sep) && resolved !== workspacePath) {
+      throw new Error(`File write denied: path "${request.path}" is outside workspace`)
+    }
+    await fs.writeFile(resolved, request.content, 'utf-8')
     return {}
   })
 
@@ -334,6 +349,13 @@ export function registerAcpHandlers(getMainWindow: () => BrowserWindow | null) {
  * 清理所有 ACP 客户端
  */
 export async function cleanupAcpClients(): Promise<void> {
+  // 先取消所有未响应的权限请求
+  for (const [requestId, resolve] of pendingPermissions) {
+    resolve({ outcome: 'cancelled' } as import('@agentclientprotocol/sdk').RequestPermissionOutcome)
+    pendingPermissions.delete(requestId)
+  }
+
   const stopPromises = Array.from(clients.keys()).map(name => stopAgent(name))
   await Promise.allSettled(stopPromises)
+  cachedConfig = null
 }

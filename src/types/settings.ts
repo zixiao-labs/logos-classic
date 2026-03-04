@@ -112,9 +112,7 @@ export const DEFAULT_LSP_SETTINGS: LSPSettings = {
 export const DEFAULT_LANGUAGE: 'system' | 'zh-CN' | 'en-US' = 'system'
 
 /** 默认 Agent 设置 */
-export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
-  configPath: ''
-}
+export const DEFAULT_AGENT_SETTINGS: AgentSettings = {}
 
 /** 默认应用设置 */
 export const DEFAULT_APP_SETTINGS: AppSettings = {

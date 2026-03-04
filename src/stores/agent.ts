@@ -4,6 +4,7 @@
  */
 
 import { defineStore } from 'pinia'
+import { useFileExplorerStore } from '@/stores/fileExplorer'
 import type {
   AgentMessage,
   AgentToolCall,
@@ -201,7 +202,7 @@ export const useAgentStore = defineStore('agent', {
       if (!window.electronAPI?.acp || !this.activeAgent) return
 
       const currentAgent = this.activeAgent
-      const workspacePath = (window as any).__workspacePath
+      const workspacePath = useFileExplorerStore().rootPath
 
       this.messages = []
       this.currentPlan = null
@@ -334,9 +335,7 @@ export const useAgentStore = defineStore('agent', {
      */
     _getLastAssistantMessage(): AgentMessage | null {
       for (let i = this.messages.length - 1; i >= 0; i--) {
-        if (this.messages[i].role === 'assistant') {
-          return this.messages[i]
-        }
+        if (this.messages[i].role === 'assistant') return this.messages[i]
       }
       return null
     },
