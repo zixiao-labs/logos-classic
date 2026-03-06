@@ -69,7 +69,7 @@ export function getLanguageId(filePath: string): string {
  */
 export function isWasmLanguage(filePath: string): boolean {
   const ext = getExtension(filePath)
-  return ext in WASM_EXCLUSIVE_EXTENSION_MAP
+  return WASM_EXCLUSIVE_EXTENSION_MAP[ext] !== undefined
 }
 
 /**

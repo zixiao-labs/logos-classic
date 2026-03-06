@@ -41,7 +41,7 @@ export function isWasmExclusiveFile(filePath: string): boolean {
   const lastDot = filePath.lastIndexOf('.')
   if (lastDot === -1 || lastDot === filePath.length - 1) return false
   const ext = filePath.substring(lastDot).toLowerCase()
-  return ext in WASM_EXCLUSIVE_EXTENSION_MAP
+  return WASM_EXCLUSIVE_EXTENSION_MAP[ext] !== undefined
 }
 
 /**
@@ -51,5 +51,5 @@ export function getWasmLanguageId(filePath: string): WasmExclusiveLanguage | nul
   const lastDot = filePath.lastIndexOf('.')
   if (lastDot === -1 || lastDot === filePath.length - 1) return null
   const ext = filePath.substring(lastDot).toLowerCase()
-  return WASM_EXCLUSIVE_EXTENSION_MAP[ext] || null
+  return WASM_EXCLUSIVE_EXTENSION_MAP[ext] ?? null
 }

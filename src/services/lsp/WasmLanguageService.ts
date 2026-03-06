@@ -61,17 +61,22 @@ export interface LspDiagnostic {
 
 type DiagnosticsCallback = (uri: string, diagnostics: LspDiagnostic[]) => void
 
+/** Request timeout in milliseconds */
+const REQUEST_TIMEOUT_MS = 15_000
+
 export class WasmLanguageService {
   private worker: Worker | null = null
   private requestId = 0
   private pendingRequests = new Map<number, {
     resolve: (value: unknown) => void
     reject: (reason: unknown) => void
+    timer: ReturnType<typeof setTimeout>
   }>()
   private ready = false
   private readyPromise: Promise<void> | null = null
   private diagnosticsCallback: DiagnosticsCallback | null = null
   private disposed = false
+  private documentVersions = new Map<string, number>()
 
   /**
    * Initialize the WASM language service by spawning the worker
@@ -87,7 +92,10 @@ export class WasmLanguageService {
   private async _initialize(): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       try {
-        this.worker = new Worker('/wasm-lsp/worker.js', { type: 'module' })
+        // Resolve worker URL relative to the current page base, works in both
+        // Vite dev server (http://localhost:5173) and Electron production (file://)
+        const workerUrl = new URL('wasm-lsp/worker.js', window.location.href).href
+        this.worker = new Worker(workerUrl, { type: 'module' })
 
         const onMessage = (event: MessageEvent) => {
           const msg = event.data
@@ -106,13 +114,14 @@ export class WasmLanguageService {
         this.worker.addEventListener('message', onMessage)
         this.worker.addEventListener('error', (err) => {
           console.error('[WasmLanguageService] Worker error event:', err)
-          reject(err)
+          reject(new Error(`Worker failed to load from ${workerUrl}`))
         })
 
-        // Send init message
+        // Send init message with base-relative wasm URL
+        const wasmUrl = new URL('wasm-lsp/logos_ls_wasm.js', window.location.href).href
         this.worker.postMessage({
           type: 'init',
-          wasmUrl: '/wasm-lsp/logos_ls_wasm.js'
+          wasmUrl
         })
       } catch (err) {
         reject(err)
@@ -128,6 +137,7 @@ export class WasmLanguageService {
       if ('id' in message && message.id !== null && this.pendingRequests.has(message.id)) {
         const pending = this.pendingRequests.get(message.id)!
         this.pendingRequests.delete(message.id)
+        clearTimeout(pending.timer)
         if (message.error) {
           pending.reject(message.error)
         } else {
@@ -164,7 +174,12 @@ export class WasmLanguageService {
 
     const id = ++this.requestId
     return new Promise((resolve, reject) => {
-      this.pendingRequests.set(id, { resolve, reject })
+      const timer = setTimeout(() => {
+        this.pendingRequests.delete(id)
+        reject(new Error(`WASM LSP request timed out: ${method} (id=${id})`))
+      }, REQUEST_TIMEOUT_MS)
+
+      this.pendingRequests.set(id, { resolve, reject, timer })
 
       const message = JSON.stringify({
         jsonrpc: '2.0',
@@ -195,6 +210,7 @@ export class WasmLanguageService {
   // === Document lifecycle ===
 
   openDocument(filePath: string, content: string, languageId: string): void {
+    this.documentVersions.set(filePath, 1)
     this.sendNotification('textDocument/didOpen', {
       textDocument: {
         uri: `file://${filePath}`,
@@ -205,17 +221,20 @@ export class WasmLanguageService {
     })
   }
 
-  updateDocument(filePath: string, content: string, version?: number): void {
+  updateDocument(filePath: string, content: string): void {
+    const version = (this.documentVersions.get(filePath) ?? 0) + 1
+    this.documentVersions.set(filePath, version)
     this.sendNotification('textDocument/didChange', {
       textDocument: {
         uri: `file://${filePath}`,
-        version: version ?? Date.now()
+        version
       },
       contentChanges: [{ text: content }]
     })
   }
 
   closeDocument(filePath: string): void {
+    this.documentVersions.delete(filePath)
     this.sendNotification('textDocument/didClose', {
       textDocument: {
         uri: `file://${filePath}`
@@ -323,9 +342,11 @@ export class WasmLanguageService {
     this.disposed = true
     this.ready = false
     this.diagnosticsCallback = null
+    this.documentVersions.clear()
 
     // Reject all pending requests
     for (const [, pending] of this.pendingRequests) {
+      clearTimeout(pending.timer)
       pending.reject(new Error('WasmLanguageService disposed'))
     }
     this.pendingRequests.clear()

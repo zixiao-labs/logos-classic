@@ -21,7 +21,7 @@ import { getLSPClientService } from './LSPClientService'
 import { getWasmLanguageService } from './WasmLanguageService'
 import { daemonService } from '@/services/language/DaemonLanguageService'
 import { isDaemonLanguage, isNativeLanguage, isWasmLanguage } from '@/services/language/utils'
-import { WASM_EXCLUSIVE_LANGUAGES } from '@/services/language/wasmLanguages'
+import { WASM_EXCLUSIVE_LANGUAGES, WASM_EXCLUSIVE_EXTENSION_MAP } from '@/services/language/wasmLanguages'
 import type { LanguageServerStatus } from '@/types/intelligence'
 
 /** 智能模式 */
@@ -68,15 +68,8 @@ const EXT_TO_LANGUAGE: Record<string, string> = {
   '.hxx': 'cpp',
   '.hh': 'cpp',
   '.java': 'java',
-  // WASM-exclusive languages
-  '.kt': 'kotlin',
-  '.kts': 'kotlin',
-  '.swift': 'swift',
-  '.hs': 'haskell',
-  '.lhs': 'haskell',
-  '.zig': 'zig',
-  '.cs': 'csharp',
-  '.vue': 'vue',
+  // WASM-exclusive languages (derived from single source of truth)
+  ...WASM_EXCLUSIVE_EXTENSION_MAP,
 }
 
 export class IntelligenceManager {

@@ -5,7 +5,8 @@ import electron from 'vite-plugin-electron'
 import renderer from 'vite-plugin-electron-renderer'
 import monacoEditor from 'vite-plugin-monaco-editor'
 import { viteStaticCopy } from 'vite-plugin-static-copy'
-import { resolve } from 'path'
+import { resolve, extname } from 'path'
+import { readFileSync, existsSync } from 'fs'
 
 const isCI = Boolean(process.env.CI) || process.env.GITHUB_ACTIONS === 'true'
 const sentryPlugin = isCI
@@ -15,8 +16,29 @@ const sentryPlugin = isCI
     })
   : null
 
+const WASM_LSP_DIR = resolve(__dirname, 'node_modules/logos-languageserver/dist')
+
+const MIME_TYPES: Record<string, string> = {
+  '.js': 'application/javascript',
+  '.wasm': 'application/wasm',
+  '.map': 'application/json',
+}
+
 export default defineConfig({
-  plugins: [viteStaticCopy({
+  plugins: [({
+    name: 'serve-wasm-lsp',
+    configureServer(server) {
+      server.middlewares.use('/wasm-lsp', (req, res, next) => {
+        const fileName = (req.url ?? '/').slice(1) // strip leading '/'
+        if (!fileName) return next()
+        const filePath = resolve(WASM_LSP_DIR, fileName)
+        if (!filePath.startsWith(WASM_LSP_DIR) || !existsSync(filePath)) return next()
+        const mime = MIME_TYPES[extname(filePath)] ?? 'application/octet-stream'
+        res.setHeader('Content-Type', mime)
+        res.end(readFileSync(filePath))
+      })
+    },
+  }) satisfies PluginOption, viteStaticCopy({
     targets: [
       {
         src: 'node_modules/logos-languageserver/dist/worker.js',
