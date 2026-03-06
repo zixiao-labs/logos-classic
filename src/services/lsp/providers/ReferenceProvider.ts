@@ -5,11 +5,12 @@
 
 import * as monaco from 'monaco-editor'
 import { daemonService } from '@/services/language/DaemonLanguageService'
+import { getWasmLanguageService } from '../WasmLanguageService'
 
 export class ReferenceProvider implements monaco.languages.ReferenceProvider {
-  private mode: 'ipc' | 'daemon'
+  private mode: 'ipc' | 'daemon' | 'wasm'
 
-  constructor(mode: 'ipc' | 'daemon' = 'ipc') {
+  constructor(mode: 'ipc' | 'daemon' | 'wasm' = 'ipc') {
     this.mode = mode
   }
 
@@ -26,6 +27,8 @@ export class ReferenceProvider implements monaco.languages.ReferenceProvider {
     try {
       if (this.mode === 'daemon') {
         return this.provideDaemonReferences(filePath, position, token)
+      } else if (this.mode === 'wasm') {
+        return this.provideWasmReferences(filePath, position, context, token)
       } else {
         return this.provideIpcReferences(filePath, position, context, token)
       }
@@ -89,6 +92,37 @@ export class ReferenceProvider implements monaco.languages.ReferenceProvider {
         ref.range.startColumn + 1,
         ref.range.endLine + 1,
         ref.range.endColumn + 1
+      ),
+    }))
+  }
+
+  private async provideWasmReferences(
+    filePath: string,
+    position: monaco.Position,
+    context: monaco.languages.ReferenceContext,
+    token: monaco.CancellationToken
+  ): Promise<monaco.languages.Location[] | null> {
+    const wasmService = getWasmLanguageService()
+    if (!wasmService.isReady()) return null
+
+    // WASM LSP uses 0-indexed line/character
+    const references = await wasmService.getReferences(
+      filePath,
+      position.lineNumber - 1,
+      position.column - 1,
+      context.includeDeclaration
+    )
+
+    if (token.isCancellationRequested) return null
+    if (!references || references.length === 0) return null
+
+    return references.map(ref => ({
+      uri: monaco.Uri.parse(ref.uri),
+      range: new monaco.Range(
+        ref.range.start.line + 1,
+        ref.range.start.character + 1,
+        ref.range.end.line + 1,
+        ref.range.end.character + 1
       ),
     }))
   }

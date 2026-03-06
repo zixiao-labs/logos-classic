@@ -81,6 +81,10 @@ interface IntelligenceState {
   autoDowngradeEnabled: boolean
   /** 最后一次内存检查时间 */
   lastMemoryCheck: number | null
+  /** WASM language service status */
+  wasmStatus: 'idle' | 'starting' | 'ready' | 'error'
+  /** WASM error message */
+  wasmError: string | null
 }
 
 /** 默认索引进度 */
@@ -113,6 +117,8 @@ export const useIntelligenceStore = defineStore('intelligence', {
     memoryMonitorEnabled: true,
     autoDowngradeEnabled: true,
     lastMemoryCheck: null,
+    wasmStatus: 'idle',
+    wasmError: null,
   }),
 
   getters: {
@@ -398,6 +404,8 @@ export const useIntelligenceStore = defineStore('intelligence', {
       this.pendingSmartSwitch = false
       this.memoryPressure = 'low'
       this.memoryUsage = null
+      this.wasmStatus = 'idle'
+      this.wasmError = null
     },
 
     /**
@@ -510,6 +518,14 @@ export const useIntelligenceStore = defineStore('intelligence', {
      */
     setAutoDowngrade(enabled: boolean) {
       this.autoDowngradeEnabled = enabled
+    },
+
+    /**
+     * 设置 WASM 语言服务状态
+     */
+    setWasmStatus(status: 'idle' | 'starting' | 'ready' | 'error', error?: string) {
+      this.wasmStatus = status
+      this.wasmError = error ?? null
     },
 
     /**

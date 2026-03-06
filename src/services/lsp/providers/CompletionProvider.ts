@@ -5,12 +5,13 @@
 
 import * as monaco from 'monaco-editor'
 import { daemonService } from '@/services/language/DaemonLanguageService'
+import { getWasmLanguageService } from '../WasmLanguageService'
 
 export class CompletionProvider implements monaco.languages.CompletionItemProvider {
   triggerCharacters = ['.', '"', "'", '/', '@', '<', '{', '(']
-  private mode: 'ipc' | 'daemon'
+  private mode: 'ipc' | 'daemon' | 'wasm'
 
-  constructor(mode: 'ipc' | 'daemon' = 'ipc') {
+  constructor(mode: 'ipc' | 'daemon' | 'wasm' = 'ipc') {
     this.mode = mode
   }
 
@@ -27,6 +28,8 @@ export class CompletionProvider implements monaco.languages.CompletionItemProvid
     try {
       if (this.mode === 'daemon') {
         return this.provideDaemonCompletions(filePath, position, token)
+      } else if (this.mode === 'wasm') {
+        return this.provideWasmCompletions(filePath, position, token)
       } else {
         return this.provideIpcCompletions(filePath, position, context, token)
       }
@@ -109,6 +112,42 @@ export class CompletionProvider implements monaco.languages.CompletionItemProvid
         kind: item.kind as monaco.languages.CompletionItemKind,
         detail: item.detail,
         insertText: item.label,
+        range: undefined as unknown as monaco.IRange,
+      })),
+      incomplete: false,
+    }
+  }
+
+  private async provideWasmCompletions(
+    filePath: string,
+    position: monaco.Position,
+    token: monaco.CancellationToken
+  ): Promise<monaco.languages.CompletionList | null> {
+    const wasmService = getWasmLanguageService()
+    if (!wasmService.isReady()) return null
+
+    // WASM LSP uses 0-indexed line/character
+    const completions = await wasmService.getCompletions(
+      filePath,
+      position.lineNumber - 1,
+      position.column - 1
+    )
+
+    if (token.isCancellationRequested) return null
+
+    return {
+      suggestions: completions.map(item => ({
+        label: item.label,
+        kind: (item.kind ?? 1) as monaco.languages.CompletionItemKind,
+        detail: item.detail,
+        documentation: item.documentation
+          ? typeof item.documentation === 'string'
+            ? item.documentation
+            : { value: item.documentation.value, isTrusted: true }
+          : undefined,
+        insertText: item.insertText ?? item.label,
+        sortText: item.sortText,
+        filterText: item.filterText,
         range: undefined as unknown as monaco.IRange,
       })),
       incomplete: false,

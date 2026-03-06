@@ -230,13 +230,15 @@ function initEditor() {
   if (!editorContainer.value || editor) return
 
   // 禁用 Monaco 内置的 TypeScript 诊断（避免与 LSP/Smart Mode 冲突）
-  monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions({
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const ts = monaco.languages.typescript as any
+  ts.typescriptDefaults.setDiagnosticsOptions({
     noSemanticValidation: true,
     noSyntaxValidation: true,
     noSuggestionDiagnostics: true
   })
 
-  monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions({
+  ts.javascriptDefaults.setDiagnosticsOptions({
     noSemanticValidation: true,
     noSyntaxValidation: true,
     noSuggestionDiagnostics: true

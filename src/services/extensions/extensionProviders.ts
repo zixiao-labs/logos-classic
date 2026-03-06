@@ -492,7 +492,7 @@ export function registerExtensionProviders(): void {
         const items = response.items.map(item => toMonacoInlineCompletion(item, fallbackRange))
         return { items, dispose: () => undefined }
       },
-      freeInlineCompletions: () => undefined
+      disposeInlineCompletions: () => undefined
     })
 
     monaco.languages.registerHoverProvider(languageId, {

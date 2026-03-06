@@ -5,11 +5,12 @@
 
 import * as monaco from 'monaco-editor'
 import { daemonService } from '@/services/language/DaemonLanguageService'
+import { getWasmLanguageService } from '../WasmLanguageService'
 
 export class DefinitionProvider implements monaco.languages.DefinitionProvider {
-  private mode: 'ipc' | 'daemon'
+  private mode: 'ipc' | 'daemon' | 'wasm'
 
-  constructor(mode: 'ipc' | 'daemon' = 'ipc') {
+  constructor(mode: 'ipc' | 'daemon' | 'wasm' = 'ipc') {
     this.mode = mode
   }
 
@@ -25,6 +26,8 @@ export class DefinitionProvider implements monaco.languages.DefinitionProvider {
     try {
       if (this.mode === 'daemon') {
         return this.provideDaemonDefinition(filePath, position, token)
+      } else if (this.mode === 'wasm') {
+        return this.provideWasmDefinition(filePath, position, token)
       } else {
         return this.provideIpcDefinition(filePath, position, token)
       }
@@ -85,5 +88,35 @@ export class DefinitionProvider implements monaco.languages.DefinitionProvider {
         definition.range.endColumn + 1
       ),
     }
+  }
+
+  private async provideWasmDefinition(
+    filePath: string,
+    position: monaco.Position,
+    token: monaco.CancellationToken
+  ): Promise<monaco.languages.Definition | null> {
+    const wasmService = getWasmLanguageService()
+    if (!wasmService.isReady()) return null
+
+    // WASM LSP uses 0-indexed line/character
+    const result = await wasmService.getDefinition(
+      filePath,
+      position.lineNumber - 1,
+      position.column - 1
+    )
+
+    if (token.isCancellationRequested) return null
+    if (!result) return null
+
+    const locations = Array.isArray(result) ? result : [result]
+    return locations.map(loc => ({
+      uri: monaco.Uri.parse(loc.uri),
+      range: new monaco.Range(
+        loc.range.start.line + 1,
+        loc.range.start.character + 1,
+        loc.range.end.line + 1,
+        loc.range.end.character + 1
+      ),
+    }))
   }
 }
