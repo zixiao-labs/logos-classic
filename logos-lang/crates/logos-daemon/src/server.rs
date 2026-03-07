@@ -1,6 +1,7 @@
 //! JSON-RPC server implementation
 
 use log::{info, warn, debug};
+use serde_json::Value;
 
 use crate::protocol::{Request, Response, error_codes};
 use crate::state::State;
@@ -180,6 +181,9 @@ impl Server {
             "logos/getIndexStats" => {
                 handlers::mode::handle_get_index_stats(&self.state, &request.params, id)
             }
+            "logos/getExternalLspStatus" => {
+                handlers::mode::handle_get_external_lsp_status(&self.state, &request.params, id)
+            }
 
             // Unknown method
             _ => {
@@ -196,6 +200,11 @@ impl Server {
     /// Check if the server should exit
     pub fn should_exit(&self) -> bool {
         self.should_exit
+    }
+
+    /// Collect diagnostics from external LSP proxies
+    pub fn collect_proxy_diagnostics(&self) -> Vec<Value> {
+        self.state.lsp_proxy.borrow().collect_diagnostics()
     }
 }
 

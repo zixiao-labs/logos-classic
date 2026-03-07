@@ -17,7 +17,6 @@ import { InlayHintsProvider } from './providers/InlayHintsProvider'
 import { RefactorCodeActionProvider } from './providers/RefactorCodeActionProvider'
 import { DocumentSymbolProvider } from './providers/DocumentSymbolProvider'
 import { DiagnosticsManager } from './DiagnosticsManager'
-import { getLSPClientService } from './LSPClientService'
 import { getWasmLanguageService } from './WasmLanguageService'
 import { daemonService } from '@/services/language/DaemonLanguageService'
 import { isDaemonLanguage, isNativeLanguage, isWasmLanguage } from '@/services/language/utils'
@@ -88,7 +87,6 @@ export class IntelligenceManager {
 
   /** 模式变更回调 */
   private modeChangeCallbacks: Array<(mode: IntelligenceMode) => void> = []
-  private lspDiagnosticsCleanup: (() => void) | null = null
 
   constructor() {
     this.diagnosticsManager = new DiagnosticsManager()
@@ -308,22 +306,21 @@ export class IntelligenceManager {
    * 设置模式
    */
   async setMode(mode: IntelligenceMode): Promise<void> {
-    const targetMode: IntelligenceMode = mode === 'basic' ? 'smart' : mode
-    if (targetMode === this.currentMode) return
+    if (mode === this.currentMode) return
 
-    console.log(`[IntelligenceManager] Switching mode: ${this.currentMode} -> ${targetMode}`)
+    console.log(`[IntelligenceManager] Switching mode: ${this.currentMode} -> ${mode}`)
 
     // 清理当前模式的资源
     await this.cleanup()
 
     // 设置新模式
-    this.currentMode = targetMode
+    this.currentMode = mode
 
     // 初始化新模式 (Smart Mode only)
     await this.initializeSmartMode()
 
     // 通知模式变更
-    this.modeChangeCallbacks.forEach(cb => cb(targetMode))
+    this.modeChangeCallbacks.forEach(cb => cb(mode))
   }
 
   /**
@@ -362,9 +359,6 @@ export class IntelligenceManager {
       this.handleServerStatusChange.bind(this)
     )
 
-    // 启用 LSP 协作诊断
-    this.initializeLspCollaboration()
-
     // 初始化 Daemon 服务
     this.initializeDaemon().catch(error => {
       console.warn('[IntelligenceManager] Daemon initialization skipped:', error?.message || error)
@@ -376,29 +370,6 @@ export class IntelligenceManager {
     })
 
     console.log('[IntelligenceManager] Smart Mode initialized')
-  }
-
-  /**
-   * Smart Mode 下启用 LSP 协作诊断（仅在 Smart 未提供诊断时作为补充）
-   */
-  private initializeLspCollaboration(): void {
-    const lspClient = getLSPClientService()
-    if (this.lspDiagnosticsCleanup) {
-      this.lspDiagnosticsCleanup()
-    }
-    this.lspDiagnosticsCleanup = lspClient.onDiagnostics((uri, diagnostics) => {
-      const models = monaco.editor.getModels()
-      const filePath = uri.replace('file://', '')
-      const model = models.find(m => m.uri.fsPath === filePath)
-      if (!model) return
-
-      const smartMarkers = monaco.editor.getModelMarkers({ resource: model.uri, owner: 'intelligence' })
-      if (smartMarkers.length > 0) {
-        return
-      }
-      const converted = lspClient.convertDiagnostics(diagnostics)
-      monaco.editor.setModelMarkers(model, 'lsp', converted)
-    })
   }
 
   /**
@@ -490,8 +461,6 @@ export class IntelligenceManager {
 
     // Smart 模式: 使用现有的 intelligence IPC
     await window.electronAPI.intelligence.openProject(rootPath)
-    // LSP 协作：设置项目根目录
-    await window.electronAPI.lsp.setProjectRoot(rootPath)
   }
 
   /**
@@ -619,12 +588,6 @@ export class IntelligenceManager {
       this.fileVersions.set(filePath, newVersion)
       window.electronAPI.intelligence.syncFile(filePath, content, newVersion)
     }
-
-    // LSP 协作：仅对非原生语言（非 TS/JS）同步，避免与 IPC 服务产生冲突诊断
-    if (!this.isNativeLanguage(filePath)) {
-      const lspClient = getLSPClientService()
-      void lspClient.updateDocument(filePath, content)
-    }
   }
 
   /**
@@ -650,14 +613,6 @@ export class IntelligenceManager {
       const languageId = EXT_TO_LANGUAGE[ext] || 'plaintext'
       daemonService.openDocument(filePath, content, languageId)
     }
-
-    // LSP 协作：仅对非原生语言（非 TS/JS）打开，避免与 IPC 服务产生冲突诊断
-    if (!this.isNativeLanguage(filePath)) {
-      const ext = filePath.substring(filePath.lastIndexOf('.'))
-      const languageId = EXT_TO_LANGUAGE[ext] || 'plaintext'
-      const lspClient = getLSPClientService()
-      void lspClient.openDocument(filePath, content, languageId)
-    }
   }
 
   /**
@@ -682,12 +637,6 @@ export class IntelligenceManager {
       }
     } else {
       window.electronAPI.intelligence.closeFile(filePath)
-    }
-
-    // LSP 协作：仅对非原生语言关闭
-    if (!this.isNativeLanguage(filePath)) {
-      const lspClient = getLSPClientService()
-      void lspClient.closeDocument(filePath)
     }
   }
 
@@ -797,10 +746,6 @@ export class IntelligenceManager {
       this.statusListenerCleanup = null
     }
 
-    if (this.lspDiagnosticsCleanup) {
-      this.lspDiagnosticsCleanup()
-      this.lspDiagnosticsCleanup = null
-    }
     if (this.daemonInitialized) {
       daemonService.dispose()
       this.daemonInitialized = false

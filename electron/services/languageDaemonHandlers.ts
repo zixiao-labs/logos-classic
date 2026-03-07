@@ -283,6 +283,15 @@ export function registerLanguageDaemonHandlers(getMainWindow: () => BrowserWindo
       return []
     }
   })
+
+  ipcMain.handle('daemon:getExternalLspStatus', async () => {
+    try {
+      return await daemon.getExternalLspStatus()
+    } catch (error) {
+      console.error('[daemon:getExternalLspStatus] Error:', error)
+      return { servers: [] }
+    }
+  })
 }
 
 /** 导出清理函数 */

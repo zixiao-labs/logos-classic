@@ -344,10 +344,6 @@ fn analyze_field_declaration_list(node: &Node, ctx: &mut AnalysisContext, defaul
     }
 }
 
-fn analyze_field(node: &Node, ctx: &mut AnalysisContext) {
-    analyze_field_with_visibility(node, ctx, Visibility::Private);
-}
-
 fn analyze_field_with_visibility(node: &Node, ctx: &mut AnalysisContext, visibility: Visibility) {
     // field_declaration 结构：type + declarator (field_identifier)
     // 查找 field_identifier 或 identifier
@@ -366,10 +362,6 @@ fn analyze_field_with_visibility(node: &Node, ctx: &mut AnalysisContext, visibil
                 .build(),
         );
     }
-}
-
-fn analyze_method(node: &Node, ctx: &mut AnalysisContext) {
-    analyze_method_with_visibility(node, ctx, Visibility::Private);
 }
 
 fn analyze_method_with_visibility(node: &Node, ctx: &mut AnalysisContext, visibility: Visibility) {

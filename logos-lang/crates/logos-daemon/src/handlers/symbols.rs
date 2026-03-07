@@ -4,10 +4,11 @@ use serde_json::{json, Value};
 
 use crate::protocol::{DocumentSymbolParams, WorkspaceSymbolParams, RequestId, Response};
 use crate::state::State;
+use crate::lsp_proxy::merge;
 
 /// Handle textDocument/documentSymbol
 pub fn document_symbols(state: &State, params: &Value, id: Option<RequestId>) -> Response {
-    let params: DocumentSymbolParams = match serde_json::from_value(params.clone()) {
+    let parsed: DocumentSymbolParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => {
             return Response::error(
@@ -18,7 +19,7 @@ pub fn document_symbols(state: &State, params: &Value, id: Option<RequestId>) ->
         }
     };
 
-    let uri = &params.text_document.uri;
+    let uri = &parsed.text_document.uri;
 
     let symbols: Vec<_> = state.symbol_index.get_document_symbols(uri)
         .iter()
@@ -50,12 +51,21 @@ pub fn document_symbols(state: &State, params: &Value, id: Option<RequestId>) ->
         })
         .collect();
 
-    Response::success(id, json!(symbols))
+    let internal = json!(symbols);
+
+    // Proxy to external LSP
+    let language_id = state.get_document(uri).map(|d| d.language_id.clone());
+    let external = language_id.and_then(|lang| {
+        state.lsp_proxy.borrow_mut().request(&lang, "textDocument/documentSymbol", params.clone())
+    });
+
+    let merged = merge::merge_document_symbols(internal, external);
+    Response::success(id, merged)
 }
 
 /// Handle workspace/symbol
 pub fn workspace_symbols(state: &State, params: &Value, id: Option<RequestId>) -> Response {
-    let params: WorkspaceSymbolParams = match serde_json::from_value(params.clone()) {
+    let parsed: WorkspaceSymbolParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => {
             return Response::error(
@@ -66,7 +76,7 @@ pub fn workspace_symbols(state: &State, params: &Value, id: Option<RequestId>) -
         }
     };
 
-    let results: Vec<_> = state.symbol_index.search(&params.query)
+    let results: Vec<_> = state.symbol_index.search(&parsed.query)
         .iter()
         .map(|s| {
             json!({

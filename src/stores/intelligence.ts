@@ -205,8 +205,7 @@ export const useIntelligenceStore = defineStore('intelligence', {
      * @param opts.skipLocalStorage - 为 true 时不写入 localStorage（如加载 .logos 项目设置时）
      */
     async setMode(mode: IntelligenceMode, opts?: { skipLocalStorage?: boolean }) {
-      const targetMode: IntelligenceMode = mode === 'basic' ? 'smart' : mode
-      if (this.mode === targetMode) return
+      if (this.mode === mode) return
       if (this.isSwitching) return
 
       this.isSwitching = true
@@ -214,14 +213,14 @@ export const useIntelligenceStore = defineStore('intelligence', {
       try {
         // 通知主进程切换模式
         if (window.electronAPI?.intelligence?.setMode) {
-          await window.electronAPI.intelligence.setMode(targetMode)
+          await window.electronAPI.intelligence.setMode(mode)
         }
 
         // 切换 IntelligenceManager 的模式 (注册/注销 Monaco providers)
         const manager = getIntelligenceManager()
-        await manager.setMode(targetMode)
+        await manager.setMode(mode)
 
-        this.mode = targetMode
+        this.mode = mode
 
         // 保存设置到 localStorage（全局持久化），加载项目设置时跳过
         if (!opts?.skipLocalStorage && typeof window !== 'undefined' && window.localStorage) {
@@ -231,7 +230,7 @@ export const useIntelligenceStore = defineStore('intelligence', {
             if (savedSettings) {
               const settings = JSON.parse(savedSettings)
               if (!settings.lsp) settings.lsp = {}
-              settings.lsp.mode = targetMode
+              settings.lsp.mode = mode
               localStorage.setItem(settingsKey, JSON.stringify(settings))
             }
           } catch (error) {
@@ -240,7 +239,7 @@ export const useIntelligenceStore = defineStore('intelligence', {
         }
 
         // Smart Mode 开始时重置索引进度
-        if (targetMode === 'smart') {
+        if (mode === 'smart') {
           this.indexingProgress = { ...DEFAULT_INDEXING_PROGRESS }
         } else {
           this.indexingProgress = null
@@ -413,8 +412,7 @@ export const useIntelligenceStore = defineStore('intelligence', {
      * 在应用启动时调用，从 settings store 同步模式
      */
     async initFromSettings(mode: IntelligenceMode) {
-      const targetMode: IntelligenceMode = mode === 'basic' ? 'smart' : mode
-      this.mode = targetMode
+      this.mode = mode
       this.indexingProgress = { ...DEFAULT_INDEXING_PROGRESS }
 
       // 启动内存监控

@@ -1,24 +1,21 @@
 //! Global state management for the language service
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use logos_core::Document;
 use logos_index::{IncrementalIndexer, ProjectIndexer, SymbolIndex, TodoIndex};
+use crate::lsp_proxy::LspProxyManager;
 
 /// Intelligence mode
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IntelligenceMode {
     /// Basic mode - lightweight LSP
+    #[default]
     Basic,
     /// Smart mode - full project indexing
     Smart,
-}
-
-impl Default for IntelligenceMode {
-    fn default() -> Self {
-        Self::Basic
-    }
 }
 
 /// Global state for the language service daemon
@@ -41,6 +38,8 @@ pub struct State {
     pub incremental_indexer: IncrementalIndexer,
     /// Timestamp of the last document change (for 500ms debounce)
     pub last_change_instant: Option<std::time::Instant>,
+    /// External LSP proxy manager (interior mutability for use from &self handlers)
+    pub lsp_proxy: RefCell<LspProxyManager>,
 }
 
 impl State {
@@ -55,6 +54,7 @@ impl State {
             root_path: None,
             incremental_indexer: IncrementalIndexer::new(),
             last_change_instant: None,
+            lsp_proxy: RefCell::new(LspProxyManager::new()),
         }
     }
 
@@ -110,7 +110,7 @@ impl State {
 
     /// Open a document
     pub fn open_document(&mut self, uri: String, language_id: String, content: String) {
-        let doc = Document::new(uri.clone(), language_id, content.clone());
+        let doc = Document::new(uri.clone(), language_id.clone(), content.clone());
         self.documents.insert(uri.clone(), doc);
         // Index TODOs
         self.todo_index.index_document(&uri, &content);
@@ -121,10 +121,15 @@ impl State {
                 let _ = indexer.reindex_file(&path);
             }
         }
+
+        // Forward to external LSP
+        self.lsp_proxy.borrow_mut().forward_did_open(&language_id, &uri, &content);
     }
 
     /// Update a document
     pub fn update_document(&mut self, uri: &str, content: String) {
+        let language_id = self.documents.get(uri).map(|d| d.language_id.clone());
+
         if let Some(doc) = self.documents.get_mut(uri) {
             doc.set_content(content.clone());
         }
@@ -141,10 +146,18 @@ impl State {
             self.incremental_indexer.document_changed(uri);
             self.last_change_instant = Some(std::time::Instant::now());
         }
+
+        // Forward to external LSP
+        if let Some(lang) = language_id {
+            self.lsp_proxy.borrow_mut().forward_did_change(&lang, uri, &content);
+        }
     }
 
     /// Close a document
     pub fn close_document(&mut self, uri: &str) {
+        // Get language_id before removing
+        let language_id = self.documents.get(uri).map(|d| d.language_id.clone());
+
         self.documents.remove(uri);
         self.symbol_index.remove_document(uri);
         self.todo_index.remove_document(uri);
@@ -152,6 +165,11 @@ impl State {
         if self.project_indexer.is_some() {
             self.incremental_indexer.document_closed(uri);
             self.flush_pending_changes();
+        }
+
+        // Forward to external LSP
+        if let Some(lang) = language_id {
+            self.lsp_proxy.borrow_mut().forward_did_close(&lang, uri);
         }
     }
 
@@ -175,11 +193,6 @@ impl State {
     pub fn get_document(&self, uri: &str) -> Option<&Document> {
         self.documents.get(uri)
     }
-
-    /// Get all open document URIs
-    pub fn get_open_documents(&self) -> Vec<String> {
-        self.documents.keys().cloned().collect()
-    }
 }
 
 impl Default for State {
@@ -190,11 +203,7 @@ impl Default for State {
 
 /// Convert a file URI to a path
 fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    if uri.starts_with("file://") {
-        Some(PathBuf::from(&uri[7..]))
-    } else {
-        None
-    }
+    uri.strip_prefix("file://").map(PathBuf::from)
 }
 
 #[cfg(test)]

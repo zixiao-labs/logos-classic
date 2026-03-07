@@ -387,7 +387,7 @@ fn analyze_call(node: &Node, ctx: &mut AnalysisContext) {
     // call_expression: function + arguments
     if let Some(func) = node.child_by_field_name("function") {
         let text = ctx.get_text(&func);
-        let (callee_name, qualified_name) = if let Some(last) = text.split('.').last() {
+        let (callee_name, qualified_name) = if let Some(last) = text.split('.').next_back() {
             (last.to_string(), if text.contains('.') { Some(text) } else { None })
         } else {
             (text.clone(), None)

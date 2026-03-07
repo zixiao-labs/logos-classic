@@ -6,10 +6,11 @@ use logos_core::Position;
 
 use crate::protocol::{TextDocumentPositionParams, RenameParams, RequestId, Response};
 use crate::state::State;
+use crate::lsp_proxy::merge;
 
 /// Handle textDocument/prepareRename
 pub fn prepare(state: &State, params: &Value, id: Option<RequestId>) -> Response {
-    let params: TextDocumentPositionParams = match serde_json::from_value(params.clone()) {
+    let parsed: TextDocumentPositionParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => {
             return Response::error(
@@ -20,8 +21,8 @@ pub fn prepare(state: &State, params: &Value, id: Option<RequestId>) -> Response
         }
     };
 
-    let uri = &params.text_document.uri;
-    let position = Position::new(params.position.line, params.position.character);
+    let uri = &parsed.text_document.uri;
+    let position = Position::new(parsed.position.line, parsed.position.character);
 
     if let Some(symbol) = state.symbol_index.find_at_position(uri, position) {
         let result = json!({
@@ -45,7 +46,7 @@ pub fn prepare(state: &State, params: &Value, id: Option<RequestId>) -> Response
 
 /// Handle textDocument/rename
 pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response {
-    let params: RenameParams = match serde_json::from_value(params.clone()) {
+    let parsed: RenameParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => {
             return Response::error(
@@ -56,9 +57,9 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
         }
     };
 
-    let uri = &params.text_document.uri;
-    let position = Position::new(params.position.line, params.position.character);
-    let new_name = &params.new_name;
+    let uri = &parsed.text_document.uri;
+    let position = Position::new(parsed.position.line, parsed.position.character);
+    let new_name = &parsed.new_name;
 
     // Find the symbol at the given position
     let symbol = match state.symbol_index.find_at_position(uri, position) {
@@ -91,9 +92,16 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
         changes.entry(s.uri.clone()).or_default().push(edit);
     }
 
-    let workspace_edit = json!({
+    let internal = json!({
         "changes": changes
     });
 
-    Response::success(id, workspace_edit)
+    // Proxy to external LSP
+    let language_id = state.get_document(uri).map(|d| d.language_id.clone());
+    let external = language_id.and_then(|lang| {
+        state.lsp_proxy.borrow_mut().request(&lang, "textDocument/rename", params.clone())
+    });
+
+    let merged = merge::merge_rename(internal, external);
+    Response::success(id, merged)
 }

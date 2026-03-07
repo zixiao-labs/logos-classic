@@ -13,7 +13,6 @@ import { registerDebugHandlers, cleanupDebugService } from './services/debug/ipc
 import { registerRemoteHandlers, cleanupRemoteConnections } from './services/remote'
 import { registerUpdateHandlers } from './services/updateService'
 import { registerLanguageDaemonHandlers, cleanupLanguageDaemon } from './services/languageDaemonHandlers'
-import { registerLSPHandlers, getLSPServerManager } from './services/lspServerManager'
 import { registerMemoryMonitorHandlers } from './services/memoryMonitorService'
 import { registerExtensionHandlers, cleanupExtensionHost, createDebugAdapterDescriptorFromExtension } from './services/extensionService'
 import { registerWasmExtensionHandlers, cleanupWasmExtensions } from './services/wasmExtensionService'
@@ -239,9 +238,6 @@ function registerAllHandlers() {
   // ============ 语言守护进程 ============
   registerLanguageDaemonHandlers(getMainWindow)
 
-  // ============ LSP 服务器 (Basic Mode) ============
-  registerLSPHandlers(mainWindow)
-
   // ============ 内存监控 ============
   registerMemoryMonitorHandlers(getMainWindow)
 
@@ -319,7 +315,6 @@ app.on('before-quit', (event) => {
   const asyncCleanup = Promise.all([
     cleanupDebugService(),
     cleanupLanguageDaemon(),
-    getLSPServerManager().stopAll(),
     cleanupExtensionHost(),
     cleanupWasmExtensions(),
     cleanupAcpClients(),

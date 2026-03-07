@@ -6,6 +6,7 @@ mod protocol;
 mod server;
 mod state;
 mod handlers;
+mod lsp_proxy;
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use log::{info, error, debug};
@@ -75,6 +76,18 @@ fn main() {
             }
 
             debug!("Sent: {}", response);
+        }
+
+        // Flush external LSP diagnostics as notifications
+        for notif in server.collect_proxy_diagnostics() {
+            let notif_bytes = serde_json::to_vec(&notif).unwrap();
+            let header = format!("Content-Length: {}\r\n\r\n", notif_bytes.len());
+            if stdout.write_all(header.as_bytes()).is_err()
+                || stdout.write_all(&notif_bytes).is_err()
+                || stdout.flush().is_err()
+            {
+                break;
+            }
         }
 
         // Check if we should exit

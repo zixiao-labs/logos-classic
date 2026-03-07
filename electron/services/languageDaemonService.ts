@@ -43,10 +43,16 @@ export class LanguageDaemonService extends EventEmitter {
   private getMainWindow: () => BrowserWindow | null
   private isShuttingDown = false
   private openDocuments: Map<string, { content: string; languageId: string; version: number }> = new Map()
+  private projectRoot: string | null = null
 
   constructor(getMainWindow: () => BrowserWindow | null) {
     super()
     this.getMainWindow = getMainWindow
+  }
+
+  /** 设置项目根目录 */
+  setProjectRoot(rootPath: string): void {
+    this.projectRoot = rootPath
   }
 
   /** 启动守护进程 */
@@ -77,7 +83,7 @@ export class LanguageDaemonService extends EventEmitter {
       // 发送 initialize 请求
       const initResult = await this.sendRequest('initialize', {
         processId: process.pid,
-        rootPath: null,
+        rootPath: this.projectRoot || null,
         capabilities: {}
       })
 
@@ -571,6 +577,13 @@ export class LanguageDaemonService extends EventEmitter {
     return this.sendRequest('logos/getUnusedSymbols', {
       textDocument: { uri }
     })
+  }
+
+  /** 获取外部 LSP 服务器状态 */
+  async getExternalLspStatus(): Promise<unknown> {
+    if (!this.isRunning()) return { servers: [] }
+
+    return this.sendRequest('logos/getExternalLspStatus', {})
   }
 }
 

@@ -45,9 +45,11 @@ impl SemanticAnalyzer {
     }
 
     pub fn analyze(&self, symbols: &[Symbol], source: &str) -> SemanticInfo {
-        let mut info = SemanticInfo::default();
-        info.scope_tree = scope::ScopeTree::from_symbols(symbols);
-        info.symbols = symbols.to_vec();
+        let mut info = SemanticInfo {
+            scope_tree: scope::ScopeTree::from_symbols(symbols),
+            symbols: symbols.to_vec(),
+            ..Default::default()
+        };
         self.check_duplicates(&info.symbols, &mut info.diagnostics);
 
         // Detect unused code

@@ -5,10 +5,11 @@ use logos_core::Position;
 
 use crate::protocol::{TextDocumentPositionParams, RequestId, Response};
 use crate::state::State;
+use crate::lsp_proxy::merge;
 
 /// Handle textDocument/references
 pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response {
-    let params: TextDocumentPositionParams = match serde_json::from_value(params.clone()) {
+    let parsed: TextDocumentPositionParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => {
             return Response::error(
@@ -19,36 +20,42 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
         }
     };
 
-    let uri = &params.text_document.uri;
-    let position = Position::new(params.position.line, params.position.character);
+    let uri = &parsed.text_document.uri;
+    let position = Position::new(parsed.position.line, parsed.position.character);
 
     // Find the symbol at the given position
-    let symbol = match state.symbol_index.find_at_position(uri, position) {
-        Some(s) => s,
-        None => return Response::success(id, json!([])),
+    let internal = match state.symbol_index.find_at_position(uri, position) {
+        Some(symbol) => {
+            let symbol_name = symbol.name.clone();
+            let references: Vec<_> = state.symbol_index.search(&symbol_name)
+                .iter()
+                .map(|s| {
+                    json!({
+                        "uri": s.uri,
+                        "range": {
+                            "start": {
+                                "line": s.selection_range.start.line,
+                                "character": s.selection_range.start.column
+                            },
+                            "end": {
+                                "line": s.selection_range.end.line,
+                                "character": s.selection_range.end.column
+                            }
+                        }
+                    })
+                })
+                .collect();
+            json!(references)
+        }
+        None => json!([]),
     };
 
-    let symbol_name = symbol.name.clone();
+    // Proxy to external LSP
+    let language_id = state.get_document(uri).map(|d| d.language_id.clone());
+    let external = language_id.and_then(|lang| {
+        state.lsp_proxy.borrow_mut().request(&lang, "textDocument/references", params.clone())
+    });
 
-    // Search for all occurrences of this symbol name
-    let references: Vec<_> = state.symbol_index.search(&symbol_name)
-        .iter()
-        .map(|s| {
-            json!({
-                "uri": s.uri,
-                "range": {
-                    "start": {
-                        "line": s.selection_range.start.line,
-                        "character": s.selection_range.start.column
-                    },
-                    "end": {
-                        "line": s.selection_range.end.line,
-                        "character": s.selection_range.end.column
-                    }
-                }
-            })
-        })
-        .collect();
-
-    Response::success(id, json!(references))
+    let merged = merge::merge_references(internal, external);
+    Response::success(id, merged)
 }
