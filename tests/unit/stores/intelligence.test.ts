@@ -45,7 +45,7 @@ describe('Intelligence Store - Project Settings', () => {
     it('应该从 .logos 加载项目设置并应用', async () => {
       const intelligenceStore = useIntelligenceStore()
       const settingsStore = useSettingsStore()
-      // 设置 LSP mode (basic 会被规范化为 smart)
+      // 设置 LSP mode
       settingsStore.setLSPMode('basic')
 
       const projectRoot = '/test/project'
@@ -62,7 +62,7 @@ describe('Intelligence Store - Project Settings', () => {
       expect(mockElectronAPI.intelligence.loadMergedSettings).toHaveBeenCalledWith(
         projectRoot,
         expect.objectContaining({
-          preferredMode: 'smart',
+          preferredMode: 'basic',
           autoSelect: true,
           smartModeThreshold: expect.objectContaining({
             maxFiles: 5000,

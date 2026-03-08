@@ -103,9 +103,6 @@ export const useSettingsStore = defineStore('settings', {
           }
           if (parsed.lsp) {
             this.lsp = { ...DEFAULT_LSP_SETTINGS, ...parsed.lsp }
-            if (this.lsp.mode === 'basic') {
-              this.lsp.mode = 'smart'
-            }
           }
           if (parsed.language && ['system', 'zh-CN', 'en-US'].includes(parsed.language)) {
             this.language = parsed.language as 'system' | 'zh-CN' | 'en-US'
@@ -255,7 +252,7 @@ export const useSettingsStore = defineStore('settings', {
      * 设置 LSP 模式
      */
     setLSPMode(mode: 'basic' | 'smart') {
-      this.lsp.mode = mode === 'basic' ? 'smart' : mode
+      this.lsp.mode = mode
       this.save()
     },
 

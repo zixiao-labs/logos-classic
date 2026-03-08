@@ -118,12 +118,12 @@ struct AnalysisContext<'a> {
 }
 
 struct ScopeInfo {
-    symbol_id: SymbolId,
+    _symbol_id: SymbolId,
     name: String,
 }
 
 impl<'a> AnalysisContext<'a> {
-    fn current_scope(&self) -> Option<&ScopeInfo> {
+    fn _current_scope(&self) -> Option<&ScopeInfo> {
         self.scope_stack.last()
     }
 
@@ -293,14 +293,14 @@ fn analyze_function(node: &Node, ctx: &mut AnalysisContext) {
     };
 
     // Check for decorators
-    let mut is_staticmethod = false;
-    let mut is_classmethod = false;
+    let mut _is_staticmethod = false;
+    let mut _is_classmethod = false;
     let mut is_property = false;
 
     if let Some(decorators) = node.child_by_field_name("decorator") {
         let dec_text = ctx.get_text(&decorators);
-        is_staticmethod = dec_text.contains("staticmethod");
-        is_classmethod = dec_text.contains("classmethod");
+        _is_staticmethod = dec_text.contains("staticmethod");
+        _is_classmethod = dec_text.contains("classmethod");
         is_property = dec_text.contains("property");
     }
 
@@ -311,10 +311,10 @@ fn analyze_function(node: &Node, ctx: &mut AnalysisContext) {
                 if sibling.kind() == "decorator" {
                     let dec_text = ctx.get_text(&sibling);
                     if dec_text.contains("staticmethod") {
-                        is_staticmethod = true;
+                        _is_staticmethod = true;
                     }
                     if dec_text.contains("classmethod") {
-                        is_classmethod = true;
+                        _is_classmethod = true;
                     }
                     if dec_text.contains("property") {
                         is_property = true;
@@ -379,7 +379,7 @@ fn analyze_function(node: &Node, ctx: &mut AnalysisContext) {
     // Analyze function body
     if let Some(body) = node.child_by_field_name("body") {
         ctx.scope_stack.push(ScopeInfo {
-            symbol_id,
+            _symbol_id: symbol_id,
             name: name.clone(),
         });
         analyze_node(&body, ctx);
@@ -448,7 +448,7 @@ fn analyze_class(node: &Node, ctx: &mut AnalysisContext) {
     // Analyze class body
     if let Some(body) = node.child_by_field_name("body") {
         ctx.scope_stack.push(ScopeInfo {
-            symbol_id,
+            _symbol_id: symbol_id,
             name: name.clone(),
         });
 

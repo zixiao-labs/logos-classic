@@ -4,7 +4,8 @@
     <div class="mode-trigger" @click="toggleMenu">
       <!-- 模式图标 -->
       <mdui-icon-sync v-if="intelligenceStore.isIndexing" class="spinning"></mdui-icon-sync>
-      <mdui-icon-flash-on v-else></mdui-icon-flash-on>
+      <mdui-icon-flash-on v-else-if="intelligenceStore.isSmartMode"></mdui-icon-flash-on>
+      <mdui-icon-flash-off v-else></mdui-icon-flash-off>
 
       <!-- 模式标签 -->
       <span class="mode-label">{{ modeLabel }}</span>
@@ -26,21 +27,41 @@
           :style="menuStyle"
           @click.stop
         >
-          <!-- Smart Mode 说明 -->
-          <div class="menu-item selected">
+          <!-- Smart Mode 选项 -->
+          <div
+            class="menu-item"
+            :class="{ selected: intelligenceStore.isSmartMode }"
+            @click="selectMode('smart')"
+          >
             <div class="menu-item-header">
               <mdui-icon-flash-on></mdui-icon-flash-on>
               <span class="menu-item-title">Smart Mode</span>
-              <mdui-icon-check class="check-icon"></mdui-icon-check>
+              <mdui-icon-check v-if="intelligenceStore.isSmartMode" class="check-icon"></mdui-icon-check>
             </div>
             <div class="menu-item-description">
-              Full indexing + LSP collaboration
+              Full indexing + external LSP collaboration
             </div>
             <div class="menu-item-features">
               <mdui-chip>Safe Rename</mdui-chip>
               <mdui-chip>Call Hierarchy</mdui-chip>
               <mdui-chip>Impact Analysis</mdui-chip>
-              <mdui-chip>LSP Diagnostics</mdui-chip>
+              <mdui-chip>LSP Merge</mdui-chip>
+            </div>
+          </div>
+
+          <!-- Basic Mode 选项 -->
+          <div
+            class="menu-item"
+            :class="{ selected: intelligenceStore.isBasicMode }"
+            @click="selectMode('basic')"
+          >
+            <div class="menu-item-header">
+              <mdui-icon-flash-off></mdui-icon-flash-off>
+              <span class="menu-item-title">Basic Mode</span>
+              <mdui-icon-check v-if="intelligenceStore.isBasicMode" class="check-icon"></mdui-icon-check>
+            </div>
+            <div class="menu-item-description">
+              Lightweight analysis, fast startup, low memory
             </div>
           </div>
 
@@ -53,7 +74,27 @@
             <mdui-checkbox :checked="intelligenceStore.autoSelect" @click.stop @change="toggleAutoSelect"></mdui-checkbox>
           </div>
 
-          <!-- 项目分析信息 (显示自动模式的决策依据) -->
+          <!-- 活跃的外部 LSP 服务器 -->
+          <div v-if="externalLspServers.length > 0" class="lsp-servers-section">
+            <mdui-divider></mdui-divider>
+            <div class="section-title">
+              <mdui-icon-dns></mdui-icon-dns>
+              External LSP Servers
+            </div>
+            <div class="server-list">
+              <div
+                v-for="server in externalLspServers"
+                :key="server.languageId"
+                class="server-item"
+              >
+                <span class="server-dot" :class="server.status"></span>
+                <span class="server-lang">{{ formatLanguage(server.languageId) }}</span>
+                <span class="server-status">{{ server.status }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 项目分析信息 -->
           <div v-if="intelligenceStore.projectAnalysis" class="project-analysis">
             <div class="analysis-title">Project Analysis</div>
             <div class="analysis-stats">
@@ -95,15 +136,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useIntelligenceStore } from '@/stores/intelligence'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
+import type { IntelligenceMode } from '@/stores/intelligence'
 
 // 导入需要的图标
 import '@mdui/icons/flash-on.js'
+import '@mdui/icons/flash-off.js'
 import '@mdui/icons/check.js'
 import '@mdui/icons/auto-fix-high.js'
 import '@mdui/icons/info.js'
+import '@mdui/icons/dns.js'
 
 const intelligenceStore = useIntelligenceStore()
 const fileExplorerStore = useFileExplorerStore()
@@ -112,12 +156,16 @@ const showMenu = ref(false)
 const triggerRef = ref<HTMLElement | null>(null)
 const menuStyle = ref<{ bottom: string; right: string }>({ bottom: '0', right: '0' })
 
+/** 外部 LSP 服务器状态 */
+const externalLspServers = ref<Array<{ languageId: string; status: string }>>([])
+let pollTimer: ReturnType<typeof setInterval> | null = null
+
 /** 模式标签 */
 const modeLabel = computed(() => {
   if (intelligenceStore.isIndexing && intelligenceStore.indexingProgress) {
     return `Indexing ${intelligenceStore.indexingProgress.percentage}%`
   }
-  return 'Smart'
+  return intelligenceStore.isSmartMode ? 'Smart' : 'Basic'
 })
 
 /** 索引阶段标签 */
@@ -132,6 +180,31 @@ const indexingPhaseLabel = computed(() => {
   }
 })
 
+/** 格式化语言名称 */
+const formatLanguage = (id: string): string => {
+  const names: Record<string, string> = {
+    python: 'Python',
+    go: 'Go',
+    rust: 'Rust',
+    c: 'C',
+    cpp: 'C++',
+    java: 'Java',
+  }
+  return names[id] || id
+}
+
+/** 查询外部 LSP 状态 */
+const fetchLspStatus = async () => {
+  try {
+    const result = await window.electronAPI?.daemon?.getExternalLspStatus?.()
+    if (result?.servers) {
+      externalLspServers.value = result.servers
+    }
+  } catch {
+    // Daemon not running — ignore
+  }
+}
+
 /** 切换菜单 */
 const toggleMenu = () => {
   if (!showMenu.value) {
@@ -143,11 +216,21 @@ const toggleMenu = () => {
         right: `${window.innerWidth - rect.right}px`
       }
     }
+    // 打开时刷新状态
+    fetchLspStatus()
   }
   showMenu.value = !showMenu.value
 }
 
 /** 选择模式 */
+const selectMode = async (mode: IntelligenceMode) => {
+  if (intelligenceStore.mode === mode) return
+  await intelligenceStore.setMode(mode)
+  if (fileExplorerStore.rootPath) {
+    await intelligenceStore.persistToProject(fileExplorerStore.rootPath)
+  }
+}
+
 /** 切换自动选择 */
 const toggleAutoSelect = async () => {
   await intelligenceStore.setAutoSelect(!intelligenceStore.autoSelect)
@@ -191,12 +274,23 @@ const handleClickOutside = (event: MouseEvent) => {
   }
 }
 
+/** 菜单打开时定期刷新 LSP 状态 */
+watch(showMenu, (open) => {
+  if (open) {
+    pollTimer = setInterval(fetchLspStatus, 5000)
+  } else if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+})
+
 onMounted(() => {
   document.addEventListener('click', handleClickOutside)
 })
 
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
+  if (pollTimer) clearInterval(pollTimer)
 })
 </script>
 
@@ -249,7 +343,7 @@ onUnmounted(() => {
 /* 菜单样式：实心悬浮面板，不透明 */
 .mode-menu {
   position: fixed;
-  min-width: 280px;
+  min-width: 300px;
   background: rgb(var(--mdui-color-surface-container-high, 45 45 45));
   background-color: rgb(var(--mdui-color-surface-container-high, 45 45 45));
   border: 1px solid rgb(var(--mdui-color-outline-variant));
@@ -344,6 +438,70 @@ onUnmounted(() => {
 
 .menu-item.auto-select mdui-checkbox {
   --mdui-comp-checkbox-size: 18px;
+}
+
+/* 外部 LSP 服务器列表 */
+.lsp-servers-section {
+  margin-top: 4px;
+}
+
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgb(var(--mdui-color-on-surface-variant));
+}
+
+.section-title mdui-icon-dns {
+  font-size: 14px;
+}
+
+.server-list {
+  padding: 4px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.server-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.server-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.server-dot.running {
+  background-color: rgb(var(--mdui-color-primary));
+  box-shadow: 0 0 4px rgb(var(--mdui-color-primary));
+}
+
+.server-dot.unavailable {
+  background-color: rgb(var(--mdui-color-on-surface-variant));
+  opacity: 0.4;
+}
+
+.server-lang {
+  flex: 1;
+  color: rgb(var(--mdui-color-on-surface));
+  font-weight: 500;
+}
+
+.server-status {
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 11px;
+  text-transform: capitalize;
 }
 
 .indexing-info {

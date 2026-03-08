@@ -385,7 +385,8 @@ fn analyze_static(node: &Node, ctx: &mut AnalysisContext) {
 fn analyze_call(node: &Node, ctx: &mut AnalysisContext) {
     if let Some(function) = node.child_by_field_name("function") {
         let text = ctx.get_text(&function);
-        let callee_name = text.split("::").last().unwrap_or(&text).split('.').last().unwrap_or(&text).to_string();
+        #[allow(clippy::double_ended_iterator_last)]
+        let callee_name = text.split("::").last().unwrap_or(&text).split('.').next_back().unwrap_or(&text).to_string();
         let qualified = if text.contains("::") || text.contains('.') {
             Some(text)
         } else {

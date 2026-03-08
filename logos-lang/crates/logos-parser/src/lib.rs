@@ -38,18 +38,9 @@ pub enum LanguageId {
 }
 
 impl LanguageId {
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Option<Self> {
-        match s.to_lowercase().as_str() {
-            "python" | "py" => Some(Self::Python),
-            "go" | "golang" => Some(Self::Go),
-            "rust" | "rs" => Some(Self::Rust),
-            "c" => Some(Self::C),
-            "cpp" | "c++" | "cxx" => Some(Self::Cpp),
-            "java" => Some(Self::Java),
-            "javascript" | "js" => Some(Self::JavaScript),
-            "typescript" | "ts" => Some(Self::TypeScript),
-            _ => None,
-        }
+        s.parse().ok()
     }
 
     pub fn from_extension(ext: &str) -> Option<Self> {
@@ -76,6 +67,24 @@ impl LanguageId {
             Self::Java => "java",
             Self::JavaScript => "javascript",
             Self::TypeScript => "typescript",
+        }
+    }
+}
+
+impl std::str::FromStr for LanguageId {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "python" | "py" => Ok(Self::Python),
+            "go" | "golang" => Ok(Self::Go),
+            "rust" | "rs" => Ok(Self::Rust),
+            "c" => Ok(Self::C),
+            "cpp" | "c++" | "cxx" => Ok(Self::Cpp),
+            "java" => Ok(Self::Java),
+            "javascript" | "js" => Ok(Self::JavaScript),
+            "typescript" | "ts" => Ok(Self::TypeScript),
+            _ => Err(()),
         }
     }
 }
@@ -163,7 +172,7 @@ pub fn extract_parse_errors(tree: &Tree, source: &str) -> Vec<Diagnostic> {
 
 fn extract_errors_recursive(
     cursor: &mut tree_sitter::TreeCursor,
-    source: &str,
+    _source: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let node = cursor.node();
@@ -182,7 +191,7 @@ fn extract_errors_recursive(
 
     if cursor.goto_first_child() {
         loop {
-            extract_errors_recursive(cursor, source, diagnostics);
+            extract_errors_recursive(cursor, _source, diagnostics);
             if !cursor.goto_next_sibling() {
                 break;
             }

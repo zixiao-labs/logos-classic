@@ -5,10 +5,11 @@ use logos_core::Position;
 
 use crate::protocol::{TextDocumentPositionParams, RequestId, Response};
 use crate::state::State;
+use crate::lsp_proxy::merge;
 
 /// Handle textDocument/hover
 pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response {
-    let params: TextDocumentPositionParams = match serde_json::from_value(params.clone()) {
+    let parsed: TextDocumentPositionParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => {
             return Response::error(
@@ -19,11 +20,11 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
         }
     };
 
-    let uri = &params.text_document.uri;
-    let position = Position::new(params.position.line, params.position.character);
+    let uri = &parsed.text_document.uri;
+    let position = Position::new(parsed.position.line, parsed.position.character);
 
-    if let Some(symbol) = state.symbol_index.find_at_position(uri, position) {
-        let hover = json!({
+    let internal = if let Some(symbol) = state.symbol_index.find_at_position(uri, position) {
+        json!({
             "contents": {
                 "kind": "markdown",
                 "value": format!("**{}** ({})", symbol.name, format!("{:?}", symbol.kind))
@@ -38,9 +39,17 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
                     "character": symbol.selection_range.end.column
                 }
             }
-        });
-        return Response::success(id, hover);
-    }
+        })
+    } else {
+        Value::Null
+    };
 
-    Response::null_result(id)
+    // Proxy to external LSP
+    let language_id = state.get_document(uri).map(|d| d.language_id.clone());
+    let external = language_id.and_then(|lang| {
+        state.lsp_proxy.borrow_mut().request(&lang, "textDocument/hover", params.clone())
+    });
+
+    let merged = merge::merge_hover(internal, external);
+    Response::success(id, merged)
 }

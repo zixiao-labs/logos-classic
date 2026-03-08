@@ -79,3 +79,15 @@ pub fn handle_get_index_stats(state: &State, _params: &Value, id: Option<Request
         )
     }
 }
+
+/// Handle logos/getExternalLspStatus
+pub fn handle_get_external_lsp_status(state: &State, _params: &Value, id: Option<RequestId>) -> Response {
+    let proxy = state.lsp_proxy.borrow();
+    let servers: Vec<Value> = proxy.get_status().into_iter().map(|(lang, status)| {
+        json!({
+            "languageId": lang,
+            "status": status,
+        })
+    }).collect();
+    Response::success(id, json!({ "servers": servers }))
+}

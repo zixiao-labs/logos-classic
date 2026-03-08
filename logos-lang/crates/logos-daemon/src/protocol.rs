@@ -6,6 +6,7 @@ use serde_json::Value;
 /// JSON-RPC request
 #[derive(Debug, Deserialize)]
 pub struct Request {
+    #[allow(dead_code)]
     pub jsonrpc: String,
     pub id: Option<RequestId>,
     pub method: String,
@@ -78,28 +79,9 @@ pub struct ResponseError {
 /// Standard JSON-RPC error codes
 pub mod error_codes {
     pub const PARSE_ERROR: i32 = -32700;
-    pub const INVALID_REQUEST: i32 = -32600;
     pub const METHOD_NOT_FOUND: i32 = -32601;
     pub const INVALID_PARAMS: i32 = -32602;
     pub const INTERNAL_ERROR: i32 = -32603;
-}
-
-/// JSON-RPC notification (no id, no response expected)
-#[derive(Debug, Serialize)]
-pub struct Notification {
-    pub jsonrpc: &'static str,
-    pub method: String,
-    pub params: Value,
-}
-
-impl Notification {
-    pub fn new(method: impl Into<String>, params: Value) -> Self {
-        Self {
-            jsonrpc: "2.0",
-            method: method.into(),
-            params,
-        }
-    }
 }
 
 // LSP-like types for parameters
@@ -111,6 +93,7 @@ pub struct InitializeParams {
     pub root_path: Option<String>,
     pub root_uri: Option<String>,
     #[serde(default)]
+    #[allow(dead_code)]
     pub capabilities: Value,
 }
 
@@ -124,6 +107,7 @@ pub struct TextDocumentIdentifier {
 #[serde(rename_all = "camelCase")]
 pub struct VersionedTextDocumentIdentifier {
     pub uri: String,
+    #[allow(dead_code)]
     pub version: i64,
 }
 
@@ -132,6 +116,7 @@ pub struct VersionedTextDocumentIdentifier {
 pub struct TextDocumentItem {
     pub uri: String,
     pub language_id: String,
+    #[allow(dead_code)]
     pub version: i64,
     pub text: String,
 }
@@ -154,6 +139,7 @@ pub struct Range {
 #[serde(rename_all = "camelCase")]
 pub struct TextDocumentContentChangeEvent {
     #[serde(default)]
+    #[allow(dead_code)]
     pub range: Option<Range>,
     pub text: String,
 }

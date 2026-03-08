@@ -27,6 +27,11 @@ pub fn initialize(state: &mut State, params: &Value, id: Option<RequestId>) -> R
     state.root_path = params.root_path.or(params.root_uri);
     state.initialized = true;
 
+    // Set root path on the external LSP proxy manager
+    if let Some(ref root) = state.root_path {
+        state.lsp_proxy.borrow_mut().set_root_path(root.clone());
+    }
+
     // Return server capabilities
     let capabilities = json!({
         "capabilities": {

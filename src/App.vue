@@ -104,7 +104,6 @@ let unsubscribeProgress: (() => void) | null = null
 
 // LSP 服务器状态
 const lspServers = ref<LanguageServerStatus[]>([])
-let unsubscribeLSPStatus: (() => void) | null = null
 
 let problemsSubscription: monaco.IDisposable | null = null
 let problemsRefreshTimer: ReturnType<typeof setTimeout> | null = null
@@ -590,23 +589,6 @@ onMounted(async () => {
       intelligenceStore.setIndexingProgress(progress)
     })
 
-    // 订阅 LSP 服务器状态
-    unsubscribeLSPStatus = window.electronAPI.intelligence.onLSPServerStatus((event) => {
-      const index = lspServers.value.findIndex(s => s.language === event.languageId)
-      const status: LanguageServerStatus = {
-        language: event.languageId,
-        status: event.status as 'starting' | 'ready' | 'error' | 'stopped',
-        message: event.message
-      }
-      if (index >= 0) {
-        lspServers.value[index] = status
-      } else {
-        lspServers.value.push(status)
-      }
-      // 同步到 intelligence store
-      intelligenceStore.updateServerStatus(status)
-    })
-
     // 获取初始服务状态
     try {
       const serviceStatus = await window.electronAPI.intelligence.getServiceStatus()
@@ -676,9 +658,6 @@ onUnmounted(() => {
 
   if (unsubscribeProgress) {
     unsubscribeProgress()
-  }
-  if (unsubscribeLSPStatus) {
-    unsubscribeLSPStatus()
   }
 })
 </script>

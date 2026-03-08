@@ -5,10 +5,11 @@ use logos_core::SymbolKind;
 
 use crate::protocol::{TextDocumentPositionParams, RequestId, Response};
 use crate::state::State;
+use crate::lsp_proxy::merge;
 
 /// Handle textDocument/completion
 pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response {
-    let params: TextDocumentPositionParams = match serde_json::from_value(params.clone()) {
+    let parsed: TextDocumentPositionParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => {
             return Response::error(
@@ -19,7 +20,7 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
         }
     };
 
-    let uri = &params.text_document.uri;
+    let uri = &parsed.text_document.uri;
 
     let doc = match state.get_document(uri) {
         Some(d) => d,
@@ -60,10 +61,21 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
         }));
     }
 
-    Response::success(id, json!({
+    let internal = json!({
         "isIncomplete": false,
         "items": completions
-    }))
+    });
+
+    // Proxy to external LSP
+    let language_id = &doc.language_id;
+    let external = state.lsp_proxy.borrow_mut().request(
+        language_id,
+        "textDocument/completion",
+        params.clone(),
+    );
+
+    let merged = merge::merge_completion(internal, external);
+    Response::success(id, merged)
 }
 
 fn symbol_kind_to_completion_kind(kind: SymbolKind) -> u32 {

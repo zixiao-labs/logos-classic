@@ -5,10 +5,11 @@ use logos_core::Position;
 
 use crate::protocol::{TextDocumentPositionParams, RequestId, Response};
 use crate::state::State;
+use crate::lsp_proxy::merge;
 
 /// Handle textDocument/definition
 pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response {
-    let params: TextDocumentPositionParams = match serde_json::from_value(params.clone()) {
+    let parsed: TextDocumentPositionParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => {
             return Response::error(
@@ -19,11 +20,11 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
         }
     };
 
-    let uri = &params.text_document.uri;
-    let position = Position::new(params.position.line, params.position.character);
+    let uri = &parsed.text_document.uri;
+    let position = Position::new(parsed.position.line, parsed.position.character);
 
-    if let Some(symbol) = state.symbol_index.find_at_position(uri, position) {
-        let definition = json!({
+    let internal = if let Some(symbol) = state.symbol_index.find_at_position(uri, position) {
+        json!({
             "uri": symbol.uri,
             "range": {
                 "start": {
@@ -35,9 +36,17 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
                     "character": symbol.range.end.column
                 }
             }
-        });
-        return Response::success(id, definition);
-    }
+        })
+    } else {
+        Value::Null
+    };
 
-    Response::null_result(id)
+    // Proxy to external LSP
+    let language_id = state.get_document(uri).map(|d| d.language_id.clone());
+    let external = language_id.and_then(|lang| {
+        state.lsp_proxy.borrow_mut().request(&lang, "textDocument/definition", params.clone())
+    });
+
+    let merged = merge::merge_definition(internal, external);
+    Response::success(id, merged)
 }
