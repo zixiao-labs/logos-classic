@@ -398,7 +398,7 @@ export class IntelligenceManager {
 
   /**
    * 检测已安装的第三方 LSP 服务器，更新 store 状态
-   * daemon 内部 lsp_proxy 会自动使用已安装的 LSP
+   * 先标记为 detected，再查询 daemon 获取真实运行状态
    */
   private async detectHybridLSPServers(): Promise<void> {
     try {
@@ -408,19 +408,40 @@ export class IntelligenceManager {
       const { useIntelligenceStore } = await import('@/stores/intelligence')
       const store = useIntelligenceStore()
 
+      // 检测到已安装的二进制 → 标记为 detected（尚未启动进程）
       const servers = result.detectedLanguages
         .filter(lang => lang.isInstalled)
         .map(lang => ({
           languageId: lang.languageId,
           serverName: lang.serverName,
-          status: 'running' as const,
+          status: 'detected' as const,
           capabilities: ['completions', 'diagnostics', 'hover', 'definition', 'references', 'rename'],
         }))
 
       store.setHybridServers(servers)
-      console.log(`[IntelligenceManager] Detected ${servers.length} external LSP servers`)
+      console.log(`[IntelligenceManager] Detected ${servers.length} installed LSP servers`)
+
+      // 查询 daemon 获取真实进程状态（daemon 按需 spawn）
+      await this.syncHybridStatusFromDaemon(store)
     } catch (error) {
       console.warn('[IntelligenceManager] Failed to detect hybrid LSP servers:', error)
+    }
+  }
+
+  /**
+   * 从 daemon 的 lsp_proxy 同步真实的外部 LSP 进程状态
+   */
+  private async syncHybridStatusFromDaemon(store: { updateHybridServerStatus: (languageId: string, status: 'detected' | 'starting' | 'running' | 'error' | 'stopped', errorMessage?: string) => void }): Promise<void> {
+    try {
+      const result = await window.electronAPI?.daemon?.getExternalLspStatus?.()
+      if (!result?.servers) return
+
+      for (const server of result.servers) {
+        const status = server.status === 'running' ? 'running' as const : 'detected' as const
+        store.updateHybridServerStatus(server.languageId, status)
+      }
+    } catch {
+      // daemon 可能尚未启动，忽略
     }
   }
 

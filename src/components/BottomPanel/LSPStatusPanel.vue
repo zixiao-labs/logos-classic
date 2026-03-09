@@ -159,6 +159,7 @@ const isExpanded = (key: string) => expandedServers.value.has(key)
 
 /** 刷新混合模式状态 */
 const refreshStatus = async () => {
+  // 第一步：检测已安装的 LSP 二进制 → 标记为 detected
   try {
     const result = await window.electronAPI?.intelligence?.detectLSPServers?.()
     if (result?.detectedLanguages) {
@@ -167,7 +168,7 @@ const refreshStatus = async () => {
         .map((lang: { languageId: string; serverName: string }) => ({
           languageId: lang.languageId,
           serverName: lang.serverName,
-          status: 'running' as const,
+          status: 'detected' as const,
           capabilities: ['completions', 'diagnostics', 'hover', 'definition', 'references', 'rename'],
         }))
       intelligenceStore.setHybridServers(servers)
@@ -176,13 +177,14 @@ const refreshStatus = async () => {
     // Ignore errors
   }
 
+  // 第二步：查询 daemon 获取真实进程状态
   try {
     const result = await window.electronAPI?.daemon?.getExternalLspStatus?.()
     if (result?.servers) {
       for (const server of result.servers) {
         intelligenceStore.updateHybridServerStatus(
           server.languageId,
-          server.status === 'running' ? 'running' : 'stopped'
+          server.status === 'running' ? 'running' : 'detected'
         )
       }
     }
