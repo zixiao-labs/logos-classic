@@ -24,7 +24,7 @@ import { WASM_EXCLUSIVE_LANGUAGES, WASM_EXCLUSIVE_EXTENSION_MAP } from '@/servic
 import type { LanguageServerStatus } from '@/types/intelligence'
 
 /** 智能模式 */
-export type IntelligenceMode = 'basic' | 'smart'
+export type IntelligenceMode = 'smart'
 
 /** Tier 1 语言 (TypeScript/JavaScript) - Smart 模式使用 IPC */
 const TIER1_LANGUAGES = [
@@ -359,9 +359,14 @@ export class IntelligenceManager {
       this.handleServerStatusChange.bind(this)
     )
 
-    // 初始化 Daemon 服务
+    // 初始化 Daemon 服务（daemon 内部会自动启动第三方 LSP 代理）
     this.initializeDaemon().catch(error => {
       console.warn('[IntelligenceManager] Daemon initialization skipped:', error?.message || error)
+    })
+
+    // 检测已安装的第三方 LSP（用于 UI 状态展示）
+    this.detectHybridLSPServers().catch((error: Error) => {
+      console.warn('[IntelligenceManager] Hybrid LSP detection skipped:', error?.message || error)
     })
 
     // 初始化 WASM 语言服务 (non-blocking)
@@ -388,6 +393,34 @@ export class IntelligenceManager {
     } catch (error) {
       console.error('[IntelligenceManager] Daemon service initialization failed:', error)
       this.daemonInitialized = false
+    }
+  }
+
+  /**
+   * 检测已安装的第三方 LSP 服务器，更新 store 状态
+   * daemon 内部 lsp_proxy 会自动使用已安装的 LSP
+   */
+  private async detectHybridLSPServers(): Promise<void> {
+    try {
+      const result = await window.electronAPI.intelligence.detectLSPServers()
+      if (!result?.detectedLanguages) return
+
+      const { useIntelligenceStore } = await import('@/stores/intelligence')
+      const store = useIntelligenceStore()
+
+      const servers = result.detectedLanguages
+        .filter(lang => lang.isInstalled)
+        .map(lang => ({
+          languageId: lang.languageId,
+          serverName: lang.serverName,
+          status: 'running' as const,
+          capabilities: ['completions', 'diagnostics', 'hover', 'definition', 'references', 'rename'],
+        }))
+
+      store.setHybridServers(servers)
+      console.log(`[IntelligenceManager] Detected ${servers.length} external LSP servers`)
+    } catch (error) {
+      console.warn('[IntelligenceManager] Failed to detect hybrid LSP servers:', error)
     }
   }
 
@@ -646,9 +679,6 @@ export class IntelligenceManager {
   async updateDiagnostics(model: monaco.editor.ITextModel): Promise<void> {
     const filePath = model.uri.fsPath
     if (!this.isSupported(filePath)) return
-
-    // Basic 模式的诊断通过 LSP 事件自动更新
-    if (this.currentMode === 'basic') return
 
     // Smart 模式
     try {

@@ -1,6 +1,6 @@
 /**
  * 补全 Provider
- * 支持双路径: IPC (TypeScript/JavaScript) 和 Daemon (Rust 守护进程)
+ * 支持多路径: IPC (TypeScript/JavaScript), Daemon (Rust 守护进程, 内部集成 LSP 代理), WASM
  */
 
 import * as monaco from 'monaco-editor'
@@ -97,7 +97,7 @@ export class CompletionProvider implements monaco.languages.CompletionItemProvid
   ): Promise<monaco.languages.CompletionList | null> {
     if (!daemonService.isInitialized()) return null
 
-    // Daemon 使用 0-indexed 行列号
+    // Daemon 使用 0-indexed 行列号，内部会合并第三方 LSP 结果
     const completions = await daemonService.getCompletions(
       filePath,
       position.lineNumber - 1,

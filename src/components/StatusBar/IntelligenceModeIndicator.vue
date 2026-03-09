@@ -4,8 +4,7 @@
     <div class="mode-trigger" @click="toggleMenu">
       <!-- 模式图标 -->
       <mdui-icon-sync v-if="intelligenceStore.isIndexing" class="spinning"></mdui-icon-sync>
-      <mdui-icon-flash-on v-else-if="intelligenceStore.isSmartMode"></mdui-icon-flash-on>
-      <mdui-icon-flash-off v-else></mdui-icon-flash-off>
+      <mdui-icon-flash-on v-else></mdui-icon-flash-on>
 
       <!-- 模式标签 -->
       <span class="mode-label">{{ modeLabel }}</span>
@@ -27,16 +26,12 @@
           :style="menuStyle"
           @click.stop
         >
-          <!-- Smart Mode 选项 -->
-          <div
-            class="menu-item"
-            :class="{ selected: intelligenceStore.isSmartMode }"
-            @click="selectMode('smart')"
-          >
+          <!-- Smart Mode 信息 -->
+          <div class="menu-item selected">
             <div class="menu-item-header">
               <mdui-icon-flash-on></mdui-icon-flash-on>
               <span class="menu-item-title">Smart Mode</span>
-              <mdui-icon-check v-if="intelligenceStore.isSmartMode" class="check-icon"></mdui-icon-check>
+              <mdui-icon-check class="check-icon"></mdui-icon-check>
             </div>
             <div class="menu-item-description">
               Full indexing + external LSP collaboration
@@ -49,46 +44,21 @@
             </div>
           </div>
 
-          <!-- Basic Mode 选项 -->
-          <div
-            class="menu-item"
-            :class="{ selected: intelligenceStore.isBasicMode }"
-            @click="selectMode('basic')"
-          >
-            <div class="menu-item-header">
-              <mdui-icon-flash-off></mdui-icon-flash-off>
-              <span class="menu-item-title">Basic Mode</span>
-              <mdui-icon-check v-if="intelligenceStore.isBasicMode" class="check-icon"></mdui-icon-check>
-            </div>
-            <div class="menu-item-description">
-              Lightweight analysis, fast startup, low memory
-            </div>
-          </div>
-
-          <mdui-divider></mdui-divider>
-
-          <!-- 自动选择选项 -->
-          <div class="menu-item auto-select" @click="toggleAutoSelect">
-            <mdui-icon-auto-fix-high></mdui-icon-auto-fix-high>
-            <span>Auto-select based on project</span>
-            <mdui-checkbox :checked="intelligenceStore.autoSelect" @click.stop @change="toggleAutoSelect"></mdui-checkbox>
-          </div>
-
-          <!-- 活跃的外部 LSP 服务器 -->
-          <div v-if="externalLspServers.length > 0" class="lsp-servers-section">
+          <!-- 活跃的混合模式 LSP 服务器 (from store) -->
+          <div v-if="intelligenceStore.activeHybridServers.length > 0" class="lsp-servers-section">
             <mdui-divider></mdui-divider>
             <div class="section-title">
               <mdui-icon-dns></mdui-icon-dns>
-              External LSP Servers
+              Language Servers (Hybrid)
             </div>
             <div class="server-list">
               <div
-                v-for="server in externalLspServers"
+                v-for="server in intelligenceStore.activeHybridServers"
                 :key="server.languageId"
                 class="server-item"
               >
                 <span class="server-dot" :class="server.status"></span>
-                <span class="server-lang">{{ formatLanguage(server.languageId) }}</span>
+                <span class="server-lang">{{ formatLanguage(server.languageId) }} — {{ server.serverName }}</span>
                 <span class="server-status">{{ server.status }}</span>
               </div>
             </div>
@@ -138,26 +108,18 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useIntelligenceStore } from '@/stores/intelligence'
-import { useFileExplorerStore } from '@/stores/fileExplorer'
-import type { IntelligenceMode } from '@/stores/intelligence'
 
 // 导入需要的图标
 import '@mdui/icons/flash-on.js'
-import '@mdui/icons/flash-off.js'
 import '@mdui/icons/check.js'
-import '@mdui/icons/auto-fix-high.js'
-import '@mdui/icons/info.js'
 import '@mdui/icons/dns.js'
 
 const intelligenceStore = useIntelligenceStore()
-const fileExplorerStore = useFileExplorerStore()
 
 const showMenu = ref(false)
 const triggerRef = ref<HTMLElement | null>(null)
 const menuStyle = ref<{ bottom: string; right: string }>({ bottom: '0', right: '0' })
 
-/** 外部 LSP 服务器状态 */
-const externalLspServers = ref<Array<{ languageId: string; status: string }>>([])
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 /** 模式标签 */
@@ -165,7 +127,7 @@ const modeLabel = computed(() => {
   if (intelligenceStore.isIndexing && intelligenceStore.indexingProgress) {
     return `Indexing ${intelligenceStore.indexingProgress.percentage}%`
   }
-  return intelligenceStore.isSmartMode ? 'Smart' : 'Basic'
+  return 'Smart'
 })
 
 /** 索引阶段标签 */
@@ -198,7 +160,15 @@ const fetchLspStatus = async () => {
   try {
     const result = await window.electronAPI?.daemon?.getExternalLspStatus?.()
     if (result?.servers) {
-      externalLspServers.value = result.servers
+      // Update store with daemon-reported status
+      const { useIntelligenceStore: getStore } = await import('@/stores/intelligence')
+      const store = getStore()
+      for (const server of result.servers) {
+        store.updateHybridServerStatus(
+          server.languageId,
+          server.status === 'running' ? 'running' : 'stopped'
+        )
+      }
     }
   } catch {
     // Daemon not running — ignore
@@ -220,23 +190,6 @@ const toggleMenu = () => {
     fetchLspStatus()
   }
   showMenu.value = !showMenu.value
-}
-
-/** 选择模式 */
-const selectMode = async (mode: IntelligenceMode) => {
-  if (intelligenceStore.mode === mode) return
-  await intelligenceStore.setMode(mode)
-  if (fileExplorerStore.rootPath) {
-    await intelligenceStore.persistToProject(fileExplorerStore.rootPath)
-  }
-}
-
-/** 切换自动选择 */
-const toggleAutoSelect = async () => {
-  await intelligenceStore.setAutoSelect(!intelligenceStore.autoSelect)
-  if (fileExplorerStore.rootPath) {
-    await intelligenceStore.persistToProject(fileExplorerStore.rootPath)
-  }
 }
 
 /** 截断文件路径 */

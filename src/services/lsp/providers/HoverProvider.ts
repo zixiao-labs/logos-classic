@@ -1,6 +1,6 @@
 /**
  * 悬停信息 Provider
- * 支持双路径: IPC (TypeScript/JavaScript) 和 Daemon (Rust 守护进程)
+ * 支持多路径: IPC (TypeScript/JavaScript), Daemon (Rust 守护进程, 内部集成 LSP 代理), WASM
  */
 
 import * as monaco from 'monaco-editor'
@@ -77,7 +77,7 @@ export class HoverProvider implements monaco.languages.HoverProvider {
   ): Promise<monaco.languages.Hover | null> {
     if (!daemonService.isInitialized()) return null
 
-    // Daemon 使用 0-indexed 行列号
+    // Daemon 使用 0-indexed 行列号，内部会合并第三方 LSP 结果
     const hover = await daemonService.getHover(
       filePath,
       position.lineNumber - 1,
@@ -88,7 +88,6 @@ export class HoverProvider implements monaco.languages.HoverProvider {
 
     if (!hover) return null
 
-    // Daemon 返回的 contents 是字符串
     const contents: monaco.IMarkdownString[] = [{
       value: hover.contents,
       isTrusted: true,
@@ -115,7 +114,6 @@ export class HoverProvider implements monaco.languages.HoverProvider {
     const wasmService = getWasmLanguageService()
     if (!wasmService.isReady()) return null
 
-    // WASM LSP uses 0-indexed line/character
     const hover = await wasmService.getHover(
       filePath,
       position.lineNumber - 1,
@@ -125,7 +123,6 @@ export class HoverProvider implements monaco.languages.HoverProvider {
     if (token.isCancellationRequested) return null
     if (!hover) return null
 
-    // Normalize contents to Monaco IMarkdownString[]
     const contents: monaco.IMarkdownString[] = []
     if (typeof hover.contents === 'string') {
       contents.push({ value: hover.contents, isTrusted: true })

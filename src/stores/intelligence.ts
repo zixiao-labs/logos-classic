@@ -10,7 +10,7 @@ import { getIntelligenceManager } from '@/services/lsp'
 import { useSettingsStore } from './settings'
 
 /** 智能模式类型 */
-export type IntelligenceMode = 'basic' | 'smart'
+export type IntelligenceMode = 'smart'
 
 /** 内存压力级别 */
 export type MemoryPressure = 'low' | 'moderate' | 'high' | 'critical'
@@ -28,7 +28,7 @@ export interface MemoryPressureEvent {
   pressure: MemoryPressure
   usage: MemoryUsageInfo
   timestamp: number
-  recommendation?: 'switch-to-basic' | 'gc' | 'none'
+  recommendation?: 'gc' | 'none'
 }
 
 /** 项目分析结果 */
@@ -53,6 +53,15 @@ export interface SmartModeThreshold {
   maxMemoryMB: number
 }
 
+/** 混合模式下第三方 LSP 服务器信息 */
+export interface HybridServerInfo {
+  languageId: string
+  serverName: string
+  status: 'detected' | 'starting' | 'running' | 'error' | 'stopped'
+  errorMessage?: string
+  capabilities: string[]
+}
+
 /** 智能模式状态 */
 interface IntelligenceState {
   /** 当前模式 */
@@ -71,6 +80,10 @@ interface IntelligenceState {
   smartModeThreshold: SmartModeThreshold
   /** 是否有待切换到 Smart Mode */
   pendingSmartSwitch: boolean
+  /** 混合模式: 检测到的第三方 LSP 服务器 */
+  hybridServers: HybridServerInfo[]
+  /** 混合模式: 检测是否完成 */
+  hybridDetectionDone: boolean
   /** 内存压力级别 */
   memoryPressure: MemoryPressure
   /** 内存使用信息 */
@@ -112,6 +125,8 @@ export const useIntelligenceStore = defineStore('intelligence', {
     projectAnalysis: null,
     smartModeThreshold: { ...DEFAULT_THRESHOLD },
     pendingSmartSwitch: false,
+    hybridServers: [],
+    hybridDetectionDone: false,
     memoryPressure: 'low',
     memoryUsage: null,
     memoryMonitorEnabled: true,
@@ -124,9 +139,6 @@ export const useIntelligenceStore = defineStore('intelligence', {
   getters: {
     /** 是否为 Smart Mode */
     isSmartMode: (state): boolean => state.mode === 'smart',
-
-  /** 是否为 Basic Mode */
-  isBasicMode: (state): boolean => state.mode === 'basic',
 
     /** 是否正在索引 */
     isIndexing: (state): boolean => {
@@ -156,6 +168,11 @@ export const useIntelligenceStore = defineStore('intelligence', {
     /** 获取模式完整描述 */
     modeDescription(): string {
       return 'Smart Mode - Full indexing with LSP collaboration'
+    },
+
+    /** 获取所有活跃的混合模式 LSP 服务器 */
+    activeHybridServers: (state): HybridServerInfo[] => {
+      return state.hybridServers.filter(s => s.status === 'running' || s.status === 'starting')
     },
 
     /** 获取所有活跃的服务器 */
@@ -196,12 +213,17 @@ export const useIntelligenceStore = defineStore('intelligence', {
     memoryUsagePercent: (state): number => {
       return state.memoryUsage ? Math.round(state.memoryUsage.usagePercent * 100) : 0
     },
+
+    /** 某个语言是否有第三方 LSP 正在运行 */
+    hasHybridLSP() {
+      return (languageId: string): boolean =>
+        this.hybridServers.some(s => s.languageId === languageId && s.status === 'running')
+    },
   },
 
   actions: {
     /**
      * 切换智能模式
-     * @param mode - basic | smart
      * @param opts.skipLocalStorage - 为 true 时不写入 localStorage（如加载 .logos 项目设置时）
      */
     async setMode(mode: IntelligenceMode, opts?: { skipLocalStorage?: boolean }) {
@@ -239,11 +261,7 @@ export const useIntelligenceStore = defineStore('intelligence', {
         }
 
         // Smart Mode 开始时重置索引进度
-        if (mode === 'smart') {
-          this.indexingProgress = { ...DEFAULT_INDEXING_PROGRESS }
-        } else {
-          this.indexingProgress = null
-        }
+        this.indexingProgress = { ...DEFAULT_INDEXING_PROGRESS }
       } catch (error) {
         console.error('Failed to switch intelligence mode:', error)
         throw error
@@ -274,7 +292,7 @@ export const useIntelligenceStore = defineStore('intelligence', {
             ...merged.smartModeThreshold
           }
         }
-        const mode = merged.preferredMode ?? this.mode
+        const mode: IntelligenceMode = 'smart'
         if (mode !== this.mode) {
           await this.setMode(mode, { skipLocalStorage: true })
         }
@@ -392,6 +410,25 @@ export const useIntelligenceStore = defineStore('intelligence', {
     },
 
     /**
+     * 设置混合模式服务器列表
+     */
+    setHybridServers(servers: HybridServerInfo[]) {
+      this.hybridServers = servers
+      this.hybridDetectionDone = true
+    },
+
+    /**
+     * 更新单个混合模式服务器状态
+     */
+    updateHybridServerStatus(languageId: string, status: HybridServerInfo['status'], errorMessage?: string) {
+      const server = this.hybridServers.find(s => s.languageId === languageId)
+      if (server) {
+        server.status = status
+        server.errorMessage = errorMessage
+      }
+    },
+
+    /**
      * 重置状态
      */
     reset() {
@@ -401,6 +438,8 @@ export const useIntelligenceStore = defineStore('intelligence', {
       this.isSwitching = false
       this.projectAnalysis = null
       this.pendingSmartSwitch = false
+      this.hybridServers = []
+      this.hybridDetectionDone = false
       this.memoryPressure = 'low'
       this.memoryUsage = null
       this.wasmStatus = 'idle'
@@ -411,8 +450,8 @@ export const useIntelligenceStore = defineStore('intelligence', {
      * 从设置初始化
      * 在应用启动时调用，从 settings store 同步模式
      */
-    async initFromSettings(mode: IntelligenceMode) {
-      this.mode = mode
+    async initFromSettings(_mode: IntelligenceMode) {
+      this.mode = 'smart'
       this.indexingProgress = { ...DEFAULT_INDEXING_PROGRESS }
 
       // 启动内存监控
@@ -489,7 +528,7 @@ export const useIntelligenceStore = defineStore('intelligence', {
       this.lastMemoryCheck = event.timestamp
 
       // 自动降级处理
-      if (this.autoDowngradeEnabled && event.recommendation === 'switch-to-basic') {
+      if (this.autoDowngradeEnabled && event.pressure === 'critical') {
         this.handleAutoDowngrade()
       }
     },
