@@ -1054,6 +1054,10 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
   // 项目管理
   ipcMain.handle('intelligence:openProject', async (_, rootPath: string) => {
     await serviceManager.openProject(rootPath)
+
+    // 通知 daemon 项目根目录，以便 lsp_proxy 能 spawn 外部 LSP
+    const daemon = getLanguageDaemonService(getMainWindow)
+    daemon.setProjectRoot(rootPath)
   })
 
   ipcMain.handle('intelligence:closeProject', async (_, rootPath: string) => {
@@ -1267,6 +1271,12 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
     })
 
     try {
+      // 设置项目根目录给 daemon，以便 lsp_proxy 能 spawn 外部 LSP
+      const projectRoots = serviceManager.getProjectRoots()
+      if (projectRoots.length > 0) {
+        daemon.setProjectRoot(projectRoots[0])
+      }
+
       // 启动 logos-daemon
       await daemon.start()
       console.log('[Intelligence] Daemon started successfully')
