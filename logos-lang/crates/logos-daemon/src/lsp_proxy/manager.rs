@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use std::time::Duration;
+
 use log::{debug, info, warn};
 use serde_json::{json, Value};
 
@@ -127,13 +129,14 @@ impl LspProxyManager {
         }
     }
 
-    /// Proxy a request to the external server for the given language
+    /// Proxy a request to the external server for the given language.
+    /// Uses a short timeout (5s) to avoid blocking the daemon's main thread.
     pub fn request(&mut self, language_id: &str, method: &str, params: Value) -> Option<Value> {
         let client = self.ensure_client(language_id)?;
-        match client.send_request(method, params) {
+        match client.send_request_timeout(method, params, Duration::from_secs(5)) {
             Ok(result) => Some(result),
             Err(e) => {
-                warn!("External LSP request {} failed: {}", method, e);
+                debug!("External LSP request {} skipped: {}", method, e);
                 None
             }
         }

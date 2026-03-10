@@ -105,8 +105,8 @@ impl LspClient {
         Ok(result)
     }
 
-    /// Send a JSON-RPC request and wait for the response (60s timeout)
-    pub fn send_request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+    /// Send a JSON-RPC request and wait for the response with custom timeout
+    pub fn send_request_timeout(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
         let id = self.next_id;
         self.next_id += 1;
 
@@ -126,7 +126,7 @@ impl LspClient {
 
         self.write_message(&message)?;
 
-        match rx.recv_timeout(Duration::from_secs(60)) {
+        match rx.recv_timeout(timeout) {
             Ok(response) => Ok(response),
             Err(_) => {
                 let mut pending = self.pending_requests.lock().unwrap();
@@ -134,6 +134,11 @@ impl LspClient {
                 Err(format!("Timeout waiting for response to {} (id={})", method, id))
             }
         }
+    }
+
+    /// Send a JSON-RPC request with the default timeout (60s, for initialize)
+    pub fn send_request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        self.send_request_timeout(method, params, Duration::from_secs(60))
     }
 
     /// Send a JSON-RPC notification (no response expected)
