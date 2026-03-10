@@ -53,6 +53,12 @@ export class LanguageDaemonService extends EventEmitter {
   /** 设置项目根目录 */
   setProjectRoot(rootPath: string): void {
     this.projectRoot = rootPath
+    // 如果 daemon 已经在运行，通知它更新 root path
+    if (this.process) {
+      this.sendRequest('logos/setRootPath', { rootPath }).catch(() => {
+        // daemon 可能还未完成初始化，忽略
+      })
+    }
   }
 
   /** 启动守护进程 */

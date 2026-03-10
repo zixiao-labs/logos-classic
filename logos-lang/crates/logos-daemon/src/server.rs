@@ -184,6 +184,9 @@ impl Server {
             "logos/getExternalLspStatus" => {
                 handlers::mode::handle_get_external_lsp_status(&self.state, &request.params, id)
             }
+            "logos/setRootPath" => {
+                handlers::lifecycle::set_root_path(&mut self.state, &request.params, id)
+            }
 
             // Unknown method
             _ => {
