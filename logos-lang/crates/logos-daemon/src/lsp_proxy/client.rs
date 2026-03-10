@@ -42,12 +42,30 @@ impl LspClient {
             .current_dir(root_path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("Failed to spawn {}: {}", config.command, e))?;
 
         let stdin = child.stdin.take().ok_or("Failed to take stdin")?;
         let stdout = child.stdout.take().ok_or("Failed to take stdout")?;
+        let stderr = child.stderr.take();
+
+        // Log stderr in a background thread
+        if let Some(stderr) = stderr {
+            let cmd_name = config.command.to_string();
+            thread::spawn(move || {
+                let reader = BufReader::new(stderr);
+                for line in reader.lines() {
+                    match line {
+                        Ok(line) if !line.is_empty() => {
+                            debug!("[{}:stderr] {}", cmd_name, line);
+                        }
+                        Err(_) => break,
+                        _ => {}
+                    }
+                }
+            });
+        }
 
         let pending_requests: Arc<Mutex<HashMap<i64, SyncSender<Value>>>> =
             Arc::new(Mutex::new(HashMap::new()));
@@ -87,7 +105,7 @@ impl LspClient {
         Ok(result)
     }
 
-    /// Send a JSON-RPC request and wait for the response (30s timeout)
+    /// Send a JSON-RPC request and wait for the response (60s timeout)
     pub fn send_request(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next_id;
         self.next_id += 1;
@@ -108,7 +126,7 @@ impl LspClient {
 
         self.write_message(&message)?;
 
-        match rx.recv_timeout(Duration::from_secs(30)) {
+        match rx.recv_timeout(Duration::from_secs(60)) {
             Ok(response) => Ok(response),
             Err(_) => {
                 let mut pending = self.pending_requests.lock().unwrap();
@@ -135,6 +153,11 @@ impl LspClient {
     pub fn take_notifications(&self) -> Vec<Value> {
         let mut buffer = self.notification_buffer.lock().unwrap();
         std::mem::take(&mut *buffer)
+    }
+
+    /// Check if the child process is still alive
+    pub fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
     }
 
     /// Shut down the external server gracefully
