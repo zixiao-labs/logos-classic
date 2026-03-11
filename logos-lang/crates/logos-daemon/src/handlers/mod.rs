@@ -13,3 +13,4 @@ pub mod refactor;
 pub mod analysis;
 pub mod call_hierarchy;
 pub mod mode;
+pub mod semantic_tokens;

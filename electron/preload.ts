@@ -2720,6 +2720,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getExternalLspStatus: (): Promise<{ servers: Array<{ languageId: string; status: string }> }> =>
       ipcRenderer.invoke('daemon:getExternalLspStatus'),
 
+    // 语义 tokens
+    semanticTokens: (uri: string): Promise<unknown> =>
+      ipcRenderer.invoke('daemon:semanticTokens', uri),
+
     // 调用层级
     prepareCallHierarchy: (uri: string, line: number, column: number): Promise<unknown> =>
       ipcRenderer.invoke('daemon:prepareCallHierarchy', uri, line, column),
@@ -3788,6 +3792,9 @@ declare global {
         getTodoStats: () => Promise<unknown>
         getUnusedSymbols: (uri: string) => Promise<unknown>
         getExternalLspStatus: () => Promise<{ servers: Array<{ languageId: string; status: string }> }>
+
+        // 语义 tokens
+        semanticTokens: (uri: string) => Promise<unknown>
 
         // 调用层级
         prepareCallHierarchy: (uri: string, line: number, column: number) => Promise<unknown>

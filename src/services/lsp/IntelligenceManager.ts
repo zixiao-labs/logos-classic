@@ -16,6 +16,7 @@ import { RenameProvider } from './providers/RenameProvider'
 import { InlayHintsProvider } from './providers/InlayHintsProvider'
 import { RefactorCodeActionProvider } from './providers/RefactorCodeActionProvider'
 import { DocumentSymbolProvider } from './providers/DocumentSymbolProvider'
+import { SemanticTokensProvider } from './providers/SemanticTokensProvider'
 import { DiagnosticsManager } from './DiagnosticsManager'
 import { getWasmLanguageService } from './WasmLanguageService'
 import { daemonService } from '@/services/language/DaemonLanguageService'
@@ -34,7 +35,7 @@ const TIER1_LANGUAGES = [
   'javascriptreact',
 ]
 
-/** Daemon 语言 - Smart 模式使用 Rust Daemon */
+/** Daemon 语言 - Smart 模式使用 Rust Daemon (含外部 LSP 代理) */
 const DAEMON_LANGUAGES = [
   'python',
   'go',
@@ -42,6 +43,7 @@ const DAEMON_LANGUAGES = [
   'c',
   'cpp',
   'java',
+  'vue',
 ]
 
 /** 文件扩展名到语言 ID 的映射 */
@@ -67,6 +69,7 @@ const EXT_TO_LANGUAGE: Record<string, string> = {
   '.hxx': 'cpp',
   '.hh': 'cpp',
   '.java': 'java',
+  '.vue': 'vue',
   // WASM-exclusive languages (derived from single source of truth)
   ...WASM_EXCLUSIVE_EXTENSION_MAP,
 }
@@ -611,6 +614,16 @@ export class IntelligenceManager {
         monaco.languages.registerDocumentSymbolProvider(
           languageId,
           new DocumentSymbolProvider()
+        )
+      )
+    }
+
+    // Semantic Tokens Provider (仅 daemon 语言 — IPC 语言使用 Monaco 内置 TS worker)
+    if (mode === 'daemon') {
+      this.disposables.push(
+        monaco.languages.registerDocumentSemanticTokensProvider(
+          languageId,
+          new SemanticTokensProvider(mode)
         )
       )
     }

@@ -23,7 +23,7 @@ pub use c_adapter::CAdapter;
 pub use cpp_adapter::CppAdapter;
 pub use go_adapter::GoAdapter;
 pub use incremental::IncrementalIndexer;
-pub use indexer::{IndexingStats, ProjectIndexer};
+pub use indexer::{IndexingProgressEvent, IndexingStats, ProjectIndexer};
 pub use java_adapter::JavaAdapter;
 pub use python_adapter::PythonAdapter;
 pub use rust_adapter::RustAdapter;

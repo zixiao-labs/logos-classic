@@ -38,6 +38,28 @@ static CONFIGS: &[ExternalServerConfig] = &[
         command: "jdtls",
         args: &[],
     },
+    // TypeScript/JavaScript — used for TSX/JSX semantic analysis
+    ExternalServerConfig {
+        language_id: "typescript",
+        command: "typescript-language-server",
+        args: &["--stdio"],
+    },
+    ExternalServerConfig {
+        language_id: "typescriptreact",
+        command: "typescript-language-server",
+        args: &["--stdio"],
+    },
+    ExternalServerConfig {
+        language_id: "javascriptreact",
+        command: "typescript-language-server",
+        args: &["--stdio"],
+    },
+    // Vue — volar / vue-language-server
+    ExternalServerConfig {
+        language_id: "vue",
+        command: "vue-language-server",
+        args: &["--stdio"],
+    },
 ];
 
 /// Look up the server config for a given language ID

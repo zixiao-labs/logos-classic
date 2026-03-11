@@ -57,8 +57,15 @@ fn main() {
 
         debug!("Received: {}", body);
 
-        // Handle message
-        if let Some(response) = server.handle_message(&body) {
+        // Handle message, allowing the server to emit notifications during processing
+        let mut send_notif = |json: &str| {
+            let header = format!("Content-Length: {}\r\n\r\n", json.len());
+            let _ = stdout.write_all(header.as_bytes());
+            let _ = stdout.write_all(json.as_bytes());
+            let _ = stdout.flush();
+        };
+
+        if let Some(response) = server.handle_message(&body, &mut send_notif) {
             let response_bytes = response.as_bytes();
             let header = format!("Content-Length: {}\r\n\r\n", response_bytes.len());
 

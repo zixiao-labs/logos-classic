@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use logos_core::Document;
-use logos_index::{IncrementalIndexer, ProjectIndexer, SymbolIndex, TodoIndex};
+use logos_index::{IncrementalIndexer, IndexingProgressEvent, ProjectIndexer, SymbolIndex, TodoIndex};
 use crate::lsp_proxy::LspProxyManager;
 
 /// Intelligence mode
@@ -59,7 +59,10 @@ impl State {
     }
 
     /// Switch to Smart mode and start indexing
-    pub fn enable_smart_mode(&mut self) -> Result<(), String> {
+    pub fn enable_smart_mode(
+        &mut self,
+        notify: &mut dyn FnMut(IndexingProgressEvent),
+    ) -> Result<(), String> {
         if self.mode == IntelligenceMode::Smart {
             return Ok(());
         }
@@ -71,7 +74,7 @@ impl State {
             let root_path = PathBuf::from(root);
             if root_path.exists() {
                 log::info!("Starting Smart mode indexing for: {}", root);
-                match indexer.index_directory(&root_path) {
+                match indexer.index_directory_with_progress(&root_path, notify) {
                     Ok(stats) => {
                         log::info!(
                             "Indexed {} files, {} symbols, {} imports",

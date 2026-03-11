@@ -8,7 +8,12 @@ use crate::protocol::{RequestId, Response, SetModeParams};
 use crate::state::State;
 
 /// Handle logos/setMode
-pub fn handle_set_mode(state: &mut State, params: &Value, id: Option<RequestId>) -> Response {
+pub fn handle_set_mode(
+    state: &mut State,
+    params: &Value,
+    id: Option<RequestId>,
+    send_notification: &mut dyn FnMut(&str),
+) -> Response {
     let params: SetModeParams = match serde_json::from_value(params.clone()) {
         Ok(p) => p,
         Err(e) => {
@@ -27,7 +32,33 @@ pub fn handle_set_mode(state: &mut State, params: &Value, id: Option<RequestId>)
             Response::success(id, json!({ "mode": "basic" }))
         }
         "smart" => {
-            match state.enable_smart_mode() {
+            // Create a progress callback that emits JSON-RPC notifications
+            let mut notify = |event: logos_index::IndexingProgressEvent| {
+                let notification = json!({
+                    "jsonrpc": "2.0",
+                    "method": "logos/indexingProgress",
+                    "params": {
+                        "phase": event.phase,
+                        "currentFile": event.current_file,
+                        "processedFiles": event.processed_files,
+                        "totalFiles": event.total_files,
+                        "percentage": event.percentage,
+                        "message": match event.phase {
+                            "scanning" => format!("Scanning project files..."),
+                            "indexing" => format!("Indexing: {} ({}/{})",
+                                event.current_file.rsplit('/').next().unwrap_or(&event.current_file),
+                                event.processed_files + 1,
+                                event.total_files),
+                            "ready" => format!("Indexing complete ({} files)", event.total_files),
+                            _ => String::new(),
+                        }
+                    }
+                });
+                let json_str = serde_json::to_string(&notification).unwrap();
+                send_notification(&json_str);
+            };
+
+            match state.enable_smart_mode(&mut notify) {
                 Ok(()) => {
                     log::info!("Switched to Smart mode");
                     Response::success(id, json!({ "mode": "smart" }))

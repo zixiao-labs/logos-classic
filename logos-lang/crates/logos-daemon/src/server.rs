@@ -23,8 +23,14 @@ impl Server {
         }
     }
 
-    /// Handle an incoming JSON-RPC message
-    pub fn handle_message(&mut self, message: &str) -> Option<String> {
+    /// Handle an incoming JSON-RPC message.
+    /// `send_notification` is called to emit server-initiated notifications (e.g. progress)
+    /// directly to stdout during processing.
+    pub fn handle_message(
+        &mut self,
+        message: &str,
+        send_notification: &mut dyn FnMut(&str),
+    ) -> Option<String> {
         // Parse the message
         let request: Request = match serde_json::from_str(message) {
             Ok(req) => req,
@@ -42,7 +48,7 @@ impl Server {
         debug!("Handling method: {}", request.method);
 
         // Dispatch to handler
-        let response = self.dispatch(&request);
+        let response = self.dispatch(&request, send_notification);
 
         // If this was a notification (no id), don't send a response
         request.id.as_ref()?;
@@ -51,14 +57,19 @@ impl Server {
     }
 
     /// Dispatch a request to the appropriate handler
-    fn dispatch(&mut self, request: &Request) -> Response {
+    fn dispatch(
+        &mut self,
+        request: &Request,
+        send_notification: &mut dyn FnMut(&str),
+    ) -> Response {
         let id = request.id.clone();
 
         // Flush pending incremental changes before any language-feature request
         match request.method.as_str() {
             "textDocument/completion" | "textDocument/hover" | "textDocument/definition"
             | "textDocument/references" | "textDocument/documentSymbol" | "workspace/symbol"
-            | "textDocument/diagnostic" | "textDocument/prepareCallHierarchy" => {
+            | "textDocument/diagnostic" | "textDocument/prepareCallHierarchy"
+            | "textDocument/semanticTokens/full" => {
                 self.state.flush_pending_changes();
             }
             _ => {}
@@ -129,6 +140,11 @@ impl Server {
                 handlers::diagnostics::handle(&self.state, &request.params, id)
             }
 
+            // Semantic Tokens
+            "textDocument/semanticTokens/full" => {
+                handlers::semantic_tokens::handle_full(&self.state, &request.params, id)
+            }
+
             // Refactoring
             "logos/getRefactorActions" => {
                 handlers::refactor::get_actions(&self.state, &request.params, id)
@@ -173,7 +189,7 @@ impl Server {
 
             // Mode switching
             "logos/setMode" => {
-                handlers::mode::handle_set_mode(&mut self.state, &request.params, id)
+                handlers::mode::handle_set_mode(&mut self.state, &request.params, id, send_notification)
             }
             "logos/getMode" => {
                 handlers::mode::handle_get_mode(&self.state, &request.params, id)

@@ -8,6 +8,7 @@ pub mod cpp;
 pub mod java;
 pub mod javascript;
 pub mod typescript;
+pub mod semantic_tokens;
 
 use logos_core::{Diagnostic, Position, Range};
 use thiserror::Error;
@@ -52,7 +53,9 @@ impl LanguageId {
             "cpp" | "cxx" | "cc" | "hpp" | "hxx" => Some(Self::Cpp),
             "java" => Some(Self::Java),
             "js" | "mjs" | "cjs" => Some(Self::JavaScript),
+            "jsx" => Some(Self::JavaScript),
             "ts" | "mts" | "cts" => Some(Self::TypeScript),
+            "tsx" => Some(Self::TypeScript),
             _ => None,
         }
     }
@@ -82,8 +85,10 @@ impl std::str::FromStr for LanguageId {
             "c" => Ok(Self::C),
             "cpp" | "c++" | "cxx" => Ok(Self::Cpp),
             "java" => Ok(Self::Java),
-            "javascript" | "js" => Ok(Self::JavaScript),
-            "typescript" | "ts" => Ok(Self::TypeScript),
+            "javascript" | "js" | "javascriptreact" => Ok(Self::JavaScript),
+            "typescript" | "ts" | "typescriptreact" => Ok(Self::TypeScript),
+            // Vue uses TypeScript parser for the <script> block
+            "vue" => Ok(Self::TypeScript),
             _ => Err(()),
         }
     }

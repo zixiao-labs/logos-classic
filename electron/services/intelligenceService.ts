@@ -34,6 +34,7 @@ const LANGUAGE_MAP: Record<string, LanguageInfo> = {
   c: { tier: 'daemon', displayName: 'C', extensions: ['.c', '.h'] },
   cpp: { tier: 'daemon', displayName: 'C++', extensions: ['.cpp', '.cc', '.cxx', '.hpp', '.hxx'] },
   java: { tier: 'daemon', displayName: 'Java', extensions: ['.java'] },
+  vue: { tier: 'daemon', displayName: 'Vue', extensions: ['.vue'] },
 }
 
 // 扩展名到语言 ID 的映射
@@ -53,6 +54,7 @@ const EXTENSION_TO_LANGUAGE: Record<string, string> = {
   '.hpp': 'cpp',
   '.hxx': 'cpp',
   '.java': 'java',
+  '.vue': 'vue',
 }
 
 // ============ 类型定义 ============

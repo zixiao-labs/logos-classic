@@ -286,9 +286,6 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 **Built with passion by the zixiao-labs Team**
 
-[Website](https://zixiao.io) | [Twitter](https://twitter.com/zixiao_system) | [Discord](https://discord.gg/zixiao)
+[Website](https://zixiaolabs.com) | [Twitter](https://twitter.com/zixiao_system) | [Discord](https://discord.gg/zixiao)
 
 </div>
-
-
-

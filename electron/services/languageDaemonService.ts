@@ -193,6 +193,12 @@ export class LanguageDaemonService extends EventEmitter {
         }
         this.emit('diagnostics', notification.params)
         break
+      case 'logos/indexingProgress':
+        if (mainWindow) {
+          mainWindow.webContents.send('intelligence:indexingProgress', notification.params)
+        }
+        this.emit('indexingProgress', notification.params)
+        break
       case 'window/logMessage':
         console.log('[logos-daemon log]', notification.params)
         break
@@ -581,6 +587,15 @@ export class LanguageDaemonService extends EventEmitter {
     if (!this.isRunning()) return []
 
     return this.sendRequest('logos/getUnusedSymbols', {
+      textDocument: { uri }
+    })
+  }
+
+  /** 获取语义 tokens */
+  async getSemanticTokens(uri: string): Promise<unknown> {
+    if (!this.isRunning()) return { data: [] }
+
+    return this.sendRequest('textDocument/semanticTokens/full', {
       textDocument: { uri }
     })
   }

@@ -95,7 +95,18 @@ impl LspClient {
             "processId": std::process::id(),
             "rootPath": root_path,
             "rootUri": root_uri,
-            "capabilities": {},
+            "capabilities": {
+                "textDocument": {
+                    "semanticTokens": {
+                        "dynamicRegistration": false,
+                        "requests": { "full": true },
+                        "tokenTypes": logos_parser::semantic_tokens::TOKEN_TYPES,
+                        "tokenModifiers": logos_parser::semantic_tokens::TOKEN_MODIFIERS,
+                        "formats": ["relative"],
+                        "multilineTokenSupport": false,
+                    }
+                }
+            },
         });
 
         let result = self.send_request("initialize", params)?;
