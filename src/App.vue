@@ -101,6 +101,7 @@ const recentCommands = computed<Command[]>(() => {
 // 索引进度状态
 const indexingProgress = ref<IndexingProgress | null>(null)
 let unsubscribeProgress: (() => void) | null = null
+let unsubscribeServerStatus: (() => void) | null = null
 
 // LSP 服务器状态
 const lspServers = ref<LanguageServerStatus[]>([])
@@ -598,6 +599,17 @@ onMounted(async () => {
     } catch {
       // 忽略初始化错误
     }
+
+    // 订阅 LSP 服务器状态变化
+    unsubscribeServerStatus = window.electronAPI.intelligence.onServerStatusChange((status) => {
+      const idx = lspServers.value.findIndex(s => s.language === status.language)
+      if (idx >= 0) {
+        lspServers.value[idx] = status
+      } else {
+        lspServers.value.push(status)
+      }
+      intelligenceStore.updateServerStatus(status)
+    })
   }
 })
 
@@ -658,6 +670,9 @@ onUnmounted(() => {
 
   if (unsubscribeProgress) {
     unsubscribeProgress()
+  }
+  if (unsubscribeServerStatus) {
+    unsubscribeServerStatus()
   }
 })
 </script>

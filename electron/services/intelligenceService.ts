@@ -1263,15 +1263,6 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
 
     const daemon = getLanguageDaemonService(getMainWindow)
 
-    // Smart Mode: 启动 daemon
-    mainWindow.webContents.send('intelligence:indexingProgress', {
-      phase: 'scanning',
-      message: 'Starting Smart Mode indexing...',
-      processedFiles: 0,
-      totalFiles: 0,
-      percentage: 0
-    })
-
     try {
       // 设置项目根目录给 daemon，以便 lsp_proxy 能 spawn 外部 LSP
       const projectRoots = serviceManager.getProjectRoots()
@@ -1282,14 +1273,6 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
       // 启动 logos-daemon
       await daemon.start()
       console.log('[Intelligence] Daemon started successfully')
-
-      mainWindow.webContents.send('intelligence:indexingProgress', {
-        phase: 'ready',
-        message: 'Smart Mode ready',
-        processedFiles: 0,
-        totalFiles: 0,
-        percentage: 100
-      })
     } catch (error) {
       console.error('[Intelligence] Failed to start daemon:', error)
       mainWindow.webContents.send('intelligence:indexingProgress', {

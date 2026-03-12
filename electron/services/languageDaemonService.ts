@@ -104,6 +104,14 @@ export class LanguageDaemonService extends EventEmitter {
       // 恢复已打开的文档
       await this.restoreDocuments()
 
+      // 触发 Smart Mode 索引（daemon 需要收到 setMode 才会开始索引）
+      // 使用长超时，因为索引可能需要较长时间（进度通知会在处理期间发出）
+      try {
+        await this.sendRequest('logos/setMode', { mode: 'smart' }, 300000)
+      } catch (error) {
+        console.error('[logos-daemon] Failed to set mode:', error)
+      }
+
     } catch (error) {
       console.error('[logos-daemon] Failed to start:', error)
       throw error
