@@ -1,6 +1,6 @@
 /**
  * 定义跳转 Provider
- * 支持双路径: IPC (TypeScript/JavaScript) 和 Daemon (Rust 守护进程)
+ * 支持多路径: IPC (TypeScript/JavaScript), Daemon (Rust 守护进程, 内部集成 LSP 代理), WASM
  */
 
 import * as monaco from 'monaco-editor'
@@ -68,7 +68,7 @@ export class DefinitionProvider implements monaco.languages.DefinitionProvider {
   ): Promise<monaco.languages.Definition | null> {
     if (!daemonService.isInitialized()) return null
 
-    // Daemon 使用 0-indexed 行列号
+    // Daemon 使用 0-indexed 行列号，内部会合并第三方 LSP 结果
     const definition = await daemonService.getDefinition(
       filePath,
       position.lineNumber - 1,
@@ -98,7 +98,6 @@ export class DefinitionProvider implements monaco.languages.DefinitionProvider {
     const wasmService = getWasmLanguageService()
     if (!wasmService.isReady()) return null
 
-    // WASM LSP uses 0-indexed line/character
     const result = await wasmService.getDefinition(
       filePath,
       position.lineNumber - 1,

@@ -284,6 +284,16 @@ export function registerLanguageDaemonHandlers(getMainWindow: () => BrowserWindo
     }
   })
 
+  /** 获取语义 tokens */
+  ipcMain.handle('daemon:semanticTokens', async (_, uri: string) => {
+    try {
+      return await daemon.getSemanticTokens(uri)
+    } catch (error) {
+      console.error('[daemon:semanticTokens] Error:', error)
+      return { data: [] }
+    }
+  })
+
   ipcMain.handle('daemon:getExternalLspStatus', async () => {
     try {
       return await daemon.getExternalLspStatus()

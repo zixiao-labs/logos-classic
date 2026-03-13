@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use std::time::Duration;
+
 use log::{debug, info, warn};
 use serde_json::{json, Value};
 
@@ -29,11 +31,22 @@ impl LspProxyManager {
 
     /// Ensure a client exists for the given language. Returns a mutable reference
     /// to the client if available. If spawn previously failed, returns None without retrying.
+    /// If the child process has died, removes it and tries to respawn once.
     pub fn ensure_client(&mut self, language_id: &str) -> Option<&mut LspClient> {
         let root = match &self.root_path {
             Some(p) => p.clone(),
             None => return None,
         };
+
+        // Check if existing client is dead
+        if let Some(existing) = self.clients.get_mut(language_id) {
+            if let Some(client) = existing.as_mut() {
+                if !client.is_alive() {
+                    warn!("External LSP for {} died, will respawn", language_id);
+                    self.clients.remove(language_id);
+                }
+            }
+        }
 
         if !self.clients.contains_key(language_id) {
             let cfg = match config::get_config(language_id) {
@@ -116,13 +129,14 @@ impl LspProxyManager {
         }
     }
 
-    /// Proxy a request to the external server for the given language
+    /// Proxy a request to the external server for the given language.
+    /// Uses a short timeout (5s) to avoid blocking the daemon's main thread.
     pub fn request(&mut self, language_id: &str, method: &str, params: Value) -> Option<Value> {
         let client = self.ensure_client(language_id)?;
-        match client.send_request(method, params) {
+        match client.send_request_timeout(method, params, Duration::from_secs(5)) {
             Ok(result) => Some(result),
             Err(e) => {
-                warn!("External LSP request {} failed: {}", method, e);
+                debug!("External LSP request {} skipped: {}", method, e);
                 None
             }
         }

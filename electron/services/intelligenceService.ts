@@ -13,7 +13,7 @@ import { projectSettingsService, type ProjectIntelligenceSettings } from './proj
 
 // ============ 语言配置 ============
 
-type LanguageTier = 'native' | 'daemon' | 'basic'
+type LanguageTier = 'native' | 'daemon'
 
 interface LanguageInfo {
   tier: LanguageTier
@@ -34,6 +34,7 @@ const LANGUAGE_MAP: Record<string, LanguageInfo> = {
   c: { tier: 'daemon', displayName: 'C', extensions: ['.c', '.h'] },
   cpp: { tier: 'daemon', displayName: 'C++', extensions: ['.cpp', '.cc', '.cxx', '.hpp', '.hxx'] },
   java: { tier: 'daemon', displayName: 'Java', extensions: ['.java'] },
+  vue: { tier: 'daemon', displayName: 'Vue', extensions: ['.vue'] },
 }
 
 // 扩展名到语言 ID 的映射
@@ -53,6 +54,7 @@ const EXTENSION_TO_LANGUAGE: Record<string, string> = {
   '.hpp': 'cpp',
   '.hxx': 'cpp',
   '.java': 'java',
+  '.vue': 'vue',
 }
 
 // ============ 类型定义 ============
@@ -931,7 +933,7 @@ function detectLanguage(filePath: string): string {
 }
 
 function getLanguageTier(languageId: string): LanguageTier {
-  return LANGUAGE_MAP[languageId]?.tier || 'basic'
+  return LANGUAGE_MAP[languageId]?.tier || 'daemon'
 }
 
 function isNativeLanguage(filePath: string): boolean {
@@ -1054,6 +1056,10 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
   // 项目管理
   ipcMain.handle('intelligence:openProject', async (_, rootPath: string) => {
     await serviceManager.openProject(rootPath)
+
+    // 通知 daemon 项目根目录，以便 lsp_proxy 能 spawn 外部 LSP
+    const daemon = getLanguageDaemonService(getMainWindow)
+    daemon.setProjectRoot(rootPath)
   })
 
   ipcMain.handle('intelligence:closeProject', async (_, rootPath: string) => {
@@ -1243,10 +1249,10 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
   // ============ 智能模式管理 ============
 
   // 当前模式
-  let currentMode: 'basic' | 'smart' = 'basic'
+  let currentMode: 'smart' = 'smart'
 
   // 设置智能模式
-  ipcMain.handle('intelligence:setMode', async (_, mode: 'basic' | 'smart') => {
+  ipcMain.handle('intelligence:setMode', async (_, mode: 'smart') => {
     const previousMode = currentMode
     currentMode = mode
 
@@ -1257,57 +1263,43 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
 
     const daemon = getLanguageDaemonService(getMainWindow)
 
-    if (mode === 'smart') {
-      // 切换到 Smart Mode
-      mainWindow.webContents.send('intelligence:indexingProgress', {
-        phase: 'scanning',
-        message: 'Starting Smart Mode indexing...',
-        processedFiles: 0,
-        totalFiles: 0,
-        percentage: 0
-      })
-
-      try {
-        // 启动 logos-daemon
-        await daemon.start()
-        console.log('[Intelligence] Daemon started successfully')
-
-        mainWindow.webContents.send('intelligence:indexingProgress', {
-          phase: 'ready',
-          message: 'Smart Mode ready',
-          processedFiles: 0,
-          totalFiles: 0,
-          percentage: 100
-        })
-      } catch (error) {
-        console.error('[Intelligence] Failed to start daemon:', error)
-        mainWindow.webContents.send('intelligence:indexingProgress', {
-          phase: 'idle',
-          message: `Failed to start daemon: ${(error as Error).message}`,
-          processedFiles: 0,
-          totalFiles: 0,
-          percentage: 0
-        })
-        // 回退到 Basic 模式
-        currentMode = 'basic'
-      }
-    } else {
-      // 切换到 Basic Mode
-      try {
-        // 停止 Daemon
-        await daemon.stop()
-        console.log('[Intelligence] Daemon stopped')
-      } catch (error) {
-        console.warn('[Intelligence] Failed to stop daemon:', error)
+    try {
+      // 设置项目根目录给 daemon，以便 lsp_proxy 能 spawn 外部 LSP
+      const projectRoots = serviceManager.getProjectRoots()
+      if (projectRoots.length > 0) {
+        daemon.setProjectRoot(projectRoots[0])
       }
 
+      // 启动 logos-daemon
+      await daemon.start()
+      console.log('[Intelligence] Daemon started successfully')
+    } catch (error) {
+      console.error('[Intelligence] Failed to start daemon:', error)
       mainWindow.webContents.send('intelligence:indexingProgress', {
         phase: 'idle',
-        message: '',
+        message: `Failed to start daemon: ${(error as Error).message}`,
         processedFiles: 0,
         totalFiles: 0,
         percentage: 0
       })
+    }
+  })
+
+  // ============ 混合模式: LSP 检测 ============
+
+  ipcMain.handle('intelligence:detectLSPServers', async () => {
+    const { detectProjectLanguages } = await import('./lspDetection')
+    const projectRoots = serviceManager.getProjectRoots()
+    const rootPath = projectRoots[0]
+    if (!rootPath) return { detectedLanguages: [] }
+    return detectProjectLanguages(rootPath)
+  })
+
+  ipcMain.handle('intelligence:getHybridStatus', async () => {
+    const { detectInstalledServers } = await import('./lspDetection')
+    const installedServers = detectInstalledServers()
+    return {
+      installedServers,
     }
   })
 

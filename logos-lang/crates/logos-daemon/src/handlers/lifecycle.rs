@@ -73,3 +73,27 @@ pub fn initialized(state: &mut State) {
     info!("Client initialized, server is ready");
     state.initialized = true;
 }
+
+/// Handle logos/setRootPath — update workspace root after initialization
+pub fn set_root_path(state: &mut State, params: &Value, id: Option<RequestId>) -> Response {
+    let root_path = params
+        .get("rootPath")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    match root_path {
+        Some(path) => {
+            info!("Setting root path: {}", path);
+            state.root_path = Some(path.clone());
+            state.lsp_proxy.borrow_mut().set_root_path(path);
+            Response::success(id, json!({ "success": true }))
+        }
+        None => {
+            Response::error(
+                id,
+                crate::protocol::error_codes::INVALID_PARAMS,
+                "Missing rootPath parameter".to_string(),
+            )
+        }
+    }
+}

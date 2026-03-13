@@ -53,6 +53,12 @@ export class LanguageDaemonService extends EventEmitter {
   /** 设置项目根目录 */
   setProjectRoot(rootPath: string): void {
     this.projectRoot = rootPath
+    // 如果 daemon 已经在运行，通知它更新 root path
+    if (this.process) {
+      this.sendRequest('logos/setRootPath', { rootPath }).catch(() => {
+        // daemon 可能还未完成初始化，忽略
+      })
+    }
   }
 
   /** 启动守护进程 */
@@ -97,6 +103,14 @@ export class LanguageDaemonService extends EventEmitter {
 
       // 恢复已打开的文档
       await this.restoreDocuments()
+
+      // 触发 Smart Mode 索引（daemon 需要收到 setMode 才会开始索引）
+      // 使用长超时，因为索引可能需要较长时间（进度通知会在处理期间发出）
+      try {
+        await this.sendRequest('logos/setMode', { mode: 'smart' }, 300000)
+      } catch (error) {
+        console.error('[logos-daemon] Failed to set mode:', error)
+      }
 
     } catch (error) {
       console.error('[logos-daemon] Failed to start:', error)
@@ -186,6 +200,12 @@ export class LanguageDaemonService extends EventEmitter {
           mainWindow.webContents.send('daemon:diagnostics', notification.params)
         }
         this.emit('diagnostics', notification.params)
+        break
+      case 'logos/indexingProgress':
+        if (mainWindow) {
+          mainWindow.webContents.send('intelligence:indexingProgress', notification.params)
+        }
+        this.emit('indexingProgress', notification.params)
         break
       case 'window/logMessage':
         console.log('[logos-daemon log]', notification.params)
@@ -575,6 +595,15 @@ export class LanguageDaemonService extends EventEmitter {
     if (!this.isRunning()) return []
 
     return this.sendRequest('logos/getUnusedSymbols', {
+      textDocument: { uri }
+    })
+  }
+
+  /** 获取语义 tokens */
+  async getSemanticTokens(uri: string): Promise<unknown> {
+    if (!this.isRunning()) return { data: [] }
+
+    return this.sendRequest('textDocument/semanticTokens/full', {
       textDocument: { uri }
     })
   }

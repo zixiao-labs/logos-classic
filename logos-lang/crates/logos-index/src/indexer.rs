@@ -12,7 +12,7 @@ use crate::rust_adapter::RustAdapter;
 use crate::symbol_table::{CallSite, CallType, ProjectIndex};
 use crate::typescript_adapter::TypeScriptAdapter;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Project indexer that coordinates language adapters
@@ -160,21 +160,83 @@ impl ProjectIndexer {
 
     /// Index a directory recursively
     pub fn index_directory(&self, dir: &Path) -> Result<IndexingStats, String> {
-        let mut stats = IndexingStats::default();
+        self.index_directory_with_progress(dir, &mut |_| {})
+    }
 
-        self.index_directory_recursive(dir, &mut stats)?;
+    /// Index a directory with progress reporting.
+    /// Phase 1 (scanning): count indexable files.
+    /// Phase 2 (indexing): index each file, calling progress_cb after each.
+    pub fn index_directory_with_progress(
+        &self,
+        dir: &Path,
+        progress_cb: &mut dyn FnMut(IndexingProgressEvent),
+    ) -> Result<IndexingStats, String> {
+        // Phase 1: scan to count files
+        progress_cb(IndexingProgressEvent {
+            phase: "scanning",
+            current_file: dir.to_string_lossy().to_string(),
+            processed_files: 0,
+            total_files: 0,
+            percentage: 0,
+        });
+
+        let mut file_list = Vec::new();
+        self.collect_indexable_files(dir, &mut file_list)?;
+        let total_files = file_list.len();
+
+        // Phase 2: index each file
+        let mut stats = IndexingStats::default();
+        for (i, path) in file_list.iter().enumerate() {
+            let file_display = path.to_string_lossy().to_string();
+            let percentage = if total_files > 0 {
+                ((i as u64 * 100) / total_files as u64) as u32
+            } else {
+                0
+            };
+
+            progress_cb(IndexingProgressEvent {
+                phase: "indexing",
+                current_file: file_display.clone(),
+                processed_files: i,
+                total_files,
+                percentage,
+            });
+
+            match self.index_file(path) {
+                Ok(result) => {
+                    stats.files_indexed += 1;
+                    stats.symbols_found += result.symbols.len();
+                    stats.imports_found += result.imports.len();
+                    stats.exports_found += result.exports.len();
+                    stats.calls_found += result.calls.len();
+                    stats.type_relations_found += result.type_relations.len();
+                }
+                Err(e) => {
+                    stats.errors.push(format!("{}: {}", file_display, e));
+                }
+            }
+        }
+
+        // Done
+        progress_cb(IndexingProgressEvent {
+            phase: "ready",
+            current_file: String::new(),
+            processed_files: total_files,
+            total_files,
+            percentage: 100,
+        });
 
         Ok(stats)
     }
 
-    fn index_directory_recursive(&self, dir: &Path, stats: &mut IndexingStats) -> Result<(), String> {
+    /// Recursively collect all indexable file paths
+    fn collect_indexable_files(&self, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         let entries = fs::read_dir(dir)
             .map_err(|e| format!("Failed to read directory {:?}: {}", dir, e))?;
 
         for entry in entries.flatten() {
             let path = entry.path();
 
-            // Skip hidden files and common ignored directories
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                 if name.starts_with('.')
                     || name == "node_modules"
@@ -188,23 +250,10 @@ impl ProjectIndexer {
             }
 
             if path.is_dir() {
-                self.index_directory_recursive(&path, stats)?;
-            } else if path.is_file()
-                && self.find_adapter(&path).is_some() {
-                    match self.index_file(&path) {
-                        Ok(result) => {
-                            stats.files_indexed += 1;
-                            stats.symbols_found += result.symbols.len();
-                            stats.imports_found += result.imports.len();
-                            stats.exports_found += result.exports.len();
-                            stats.calls_found += result.calls.len();
-                            stats.type_relations_found += result.type_relations.len();
-                        }
-                        Err(e) => {
-                            stats.errors.push(format!("{:?}: {}", path, e));
-                        }
-                    }
-                }
+                self.collect_indexable_files(&path, out)?;
+            } else if path.is_file() && self.find_adapter(&path).is_some() {
+                out.push(path);
+            }
         }
 
         Ok(())
@@ -231,6 +280,21 @@ impl Default for ProjectIndexer {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Progress event emitted during indexing
+#[derive(Debug, Clone)]
+pub struct IndexingProgressEvent {
+    /// Current phase: "scanning", "indexing", or "ready"
+    pub phase: &'static str,
+    /// File currently being processed (empty during scanning)
+    pub current_file: String,
+    /// Number of files processed so far
+    pub processed_files: usize,
+    /// Total files to process (0 during scanning until scan completes)
+    pub total_files: usize,
+    /// Percentage complete (0-100)
+    pub percentage: u32,
 }
 
 /// Statistics from indexing

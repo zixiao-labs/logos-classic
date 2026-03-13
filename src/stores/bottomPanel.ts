@@ -5,7 +5,7 @@
 
 import { defineStore } from 'pinia'
 
-export type BottomPanelTab = 'terminal' | 'output' | 'problems' | 'debug-console'
+export type BottomPanelTab = 'terminal' | 'output' | 'problems' | 'debug-console' | 'lsp-status'
 
 export interface OutputLogEntry {
   id: string

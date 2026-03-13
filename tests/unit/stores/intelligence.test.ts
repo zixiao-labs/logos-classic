@@ -1,6 +1,6 @@
 /**
  * Intelligence Store 单元测试
- * 测试 .logos 项目级智能模式设置
+ * 测试 .logos 项目级智能模式设置 + 混合模式状态管理
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
@@ -19,6 +19,7 @@ vi.mock('@/services/lsp', () => ({
 }))
 
 import { useIntelligenceStore } from '@/stores/intelligence'
+import type { HybridServerInfo } from '@/stores/intelligence'
 import { useSettingsStore } from '@/stores/settings'
 
 // Mock window.electronAPI
@@ -45,8 +46,7 @@ describe('Intelligence Store - Project Settings', () => {
     it('应该从 .logos 加载项目设置并应用', async () => {
       const intelligenceStore = useIntelligenceStore()
       const settingsStore = useSettingsStore()
-      // 设置 LSP mode
-      settingsStore.setLSPMode('basic')
+      settingsStore.setLSPMode('smart')
 
       const projectRoot = '/test/project'
       const mergedSettings = {
@@ -62,7 +62,7 @@ describe('Intelligence Store - Project Settings', () => {
       expect(mockElectronAPI.intelligence.loadMergedSettings).toHaveBeenCalledWith(
         projectRoot,
         expect.objectContaining({
-          preferredMode: 'basic',
+          preferredMode: 'smart',
           autoSelect: true,
           smartModeThreshold: expect.objectContaining({
             maxFiles: 5000,
@@ -120,19 +120,164 @@ describe('Intelligence Store - Project Settings', () => {
     })
   })
 
-  describe('setMode with skipLocalStorage', () => {
-    it('应该切换模式但不写入 localStorage', async () => {
+  describe('setMode', () => {
+    it('should not switch when already in the same mode', async () => {
       const intelligenceStore = useIntelligenceStore()
-      intelligenceStore.mode = 'basic'
-
-      const localStorageSpy = vi.spyOn(Storage.prototype, 'setItem')
-
-      await intelligenceStore.setMode('smart', { skipLocalStorage: true })
-
       expect(intelligenceStore.mode).toBe('smart')
-      expect(mockElectronAPI.intelligence.setMode).toHaveBeenCalledWith('smart')
-      // localStorage 不应该被调用
-      expect(localStorageSpy).not.toHaveBeenCalled()
+
+      await intelligenceStore.setMode('smart')
+
+      // setMode on electron API should not be called since mode is already smart
+      expect(mockElectronAPI.intelligence.setMode).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('Intelligence Store - Hybrid Mode', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  describe('initial state', () => {
+    it('should have empty hybrid servers and detection not done', () => {
+      const store = useIntelligenceStore()
+      expect(store.hybridServers).toEqual([])
+      expect(store.hybridDetectionDone).toBe(false)
+    })
+
+    it('should always default to smart mode', () => {
+      const store = useIntelligenceStore()
+      expect(store.mode).toBe('smart')
+    })
+  })
+
+  describe('setHybridServers', () => {
+    it('should set hybrid servers and mark detection done', () => {
+      const store = useIntelligenceStore()
+      const servers: HybridServerInfo[] = [
+        {
+          languageId: 'rust',
+          serverName: 'rust-analyzer',
+          status: 'running',
+          capabilities: ['completions', 'diagnostics', 'hover']
+        },
+        {
+          languageId: 'python',
+          serverName: 'pyright',
+          status: 'detected',
+          capabilities: ['completions']
+        }
+      ]
+
+      store.setHybridServers(servers)
+
+      expect(store.hybridServers).toHaveLength(2)
+      expect(store.hybridServers[0].languageId).toBe('rust')
+      expect(store.hybridServers[0].status).toBe('running')
+      expect(store.hybridDetectionDone).toBe(true)
+    })
+
+    it('should replace existing servers', () => {
+      const store = useIntelligenceStore()
+      store.setHybridServers([
+        { languageId: 'rust', serverName: 'rust-analyzer', status: 'running', capabilities: [] }
+      ])
+      expect(store.hybridServers).toHaveLength(1)
+
+      store.setHybridServers([
+        { languageId: 'python', serverName: 'pyright', status: 'running', capabilities: [] }
+      ])
+      expect(store.hybridServers).toHaveLength(1)
+      expect(store.hybridServers[0].languageId).toBe('python')
+    })
+  })
+
+  describe('updateHybridServerStatus', () => {
+    it('should update status of existing server', () => {
+      const store = useIntelligenceStore()
+      store.setHybridServers([
+        { languageId: 'rust', serverName: 'rust-analyzer', status: 'starting', capabilities: [] }
+      ])
+
+      store.updateHybridServerStatus('rust', 'running')
+      expect(store.hybridServers[0].status).toBe('running')
+    })
+
+    it('should update error message when provided', () => {
+      const store = useIntelligenceStore()
+      store.setHybridServers([
+        { languageId: 'go', serverName: 'gopls', status: 'starting', capabilities: [] }
+      ])
+
+      store.updateHybridServerStatus('go', 'error', 'Failed to connect')
+      expect(store.hybridServers[0].status).toBe('error')
+      expect(store.hybridServers[0].errorMessage).toBe('Failed to connect')
+    })
+
+    it('should do nothing if server not found', () => {
+      const store = useIntelligenceStore()
+      store.setHybridServers([
+        { languageId: 'rust', serverName: 'rust-analyzer', status: 'running', capabilities: [] }
+      ])
+
+      store.updateHybridServerStatus('python', 'running')
+      expect(store.hybridServers).toHaveLength(1)
+      expect(store.hybridServers[0].languageId).toBe('rust')
+    })
+  })
+
+  describe('activeHybridServers getter', () => {
+    it('should return only running or starting servers', () => {
+      const store = useIntelligenceStore()
+      store.setHybridServers([
+        { languageId: 'rust', serverName: 'rust-analyzer', status: 'running', capabilities: [] },
+        { languageId: 'python', serverName: 'pyright', status: 'stopped', capabilities: [] },
+        { languageId: 'go', serverName: 'gopls', status: 'starting', capabilities: [] },
+        { languageId: 'java', serverName: 'jdtls', status: 'error', capabilities: [] },
+      ])
+
+      const active = store.activeHybridServers
+      expect(active).toHaveLength(2)
+      expect(active.map(s => s.languageId)).toEqual(['rust', 'go'])
+    })
+
+    it('should return empty when no servers are active', () => {
+      const store = useIntelligenceStore()
+      store.setHybridServers([
+        { languageId: 'rust', serverName: 'rust-analyzer', status: 'stopped', capabilities: [] },
+      ])
+      expect(store.activeHybridServers).toHaveLength(0)
+    })
+  })
+
+  describe('hasHybridLSP getter', () => {
+    it('should return true for languages with running LSP', () => {
+      const store = useIntelligenceStore()
+      store.setHybridServers([
+        { languageId: 'rust', serverName: 'rust-analyzer', status: 'running', capabilities: [] },
+        { languageId: 'python', serverName: 'pyright', status: 'stopped', capabilities: [] },
+      ])
+
+      expect(store.hasHybridLSP('rust')).toBe(true)
+      expect(store.hasHybridLSP('python')).toBe(false)
+      expect(store.hasHybridLSP('go')).toBe(false)
+    })
+  })
+
+  describe('reset', () => {
+    it('should clear hybrid state', () => {
+      const store = useIntelligenceStore()
+      store.setHybridServers([
+        { languageId: 'rust', serverName: 'rust-analyzer', status: 'running', capabilities: [] },
+      ])
+      expect(store.hybridServers).toHaveLength(1)
+      expect(store.hybridDetectionDone).toBe(true)
+
+      store.reset()
+      expect(store.hybridServers).toEqual([])
+      expect(store.hybridDetectionDone).toBe(false)
+      expect(store.mode).toBe('smart')
     })
   })
 })

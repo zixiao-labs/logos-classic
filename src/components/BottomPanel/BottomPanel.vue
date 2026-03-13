@@ -10,6 +10,7 @@ import { useProblemsStore } from '@/stores/problems'
 import TerminalPanel from './TerminalPanel.vue'
 import OutputLog from './OutputLog.vue'
 import ProblemsPanel from './ProblemsPanel.vue'
+import LSPStatusPanel from './LSPStatusPanel.vue'
 import { DebugConsole } from '@/components/Debug'
 
 // 导入图标
@@ -20,6 +21,7 @@ import '@mdui/icons/close.js'
 import '@mdui/icons/expand-less.js'
 import '@mdui/icons/expand-more.js'
 import '@mdui/icons/bug-report.js'
+import '@mdui/icons/dns.js'
 
 const bottomPanelStore = useBottomPanelStore()
 const problemsStore = useProblemsStore()
@@ -29,7 +31,8 @@ const tabs: { id: BottomPanelTab; label: string; icon: string }[] = [
   { id: 'terminal', label: '终端', icon: 'terminal' },
   { id: 'output', label: '输出', icon: 'output' },
   { id: 'problems', label: '问题', icon: 'error' },
-  { id: 'debug-console', label: '调试控制台', icon: 'bug-report' }
+  { id: 'debug-console', label: '调试控制台', icon: 'bug-report' },
+  { id: 'lsp-status', label: 'LSP', icon: 'dns' }
 ]
 
 // 拖动调整高度相关
@@ -111,6 +114,7 @@ onUnmounted(() => {
           <mdui-icon-output v-else-if="tab.icon === 'output'"></mdui-icon-output>
           <mdui-icon-error v-else-if="tab.icon === 'error'"></mdui-icon-error>
           <mdui-icon-bug-report v-else-if="tab.icon === 'bug-report'"></mdui-icon-bug-report>
+          <mdui-icon-dns v-else-if="tab.icon === 'dns'"></mdui-icon-dns>
           <span class="tab-label">{{ tab.label }}</span>
           <span
             v-if="tab.id === 'problems' && problemsStore.totalCount > 0"
@@ -144,6 +148,7 @@ onUnmounted(() => {
       <OutputLog v-show="bottomPanelStore.activeTab === 'output'" />
       <ProblemsPanel v-show="bottomPanelStore.activeTab === 'problems'" />
       <DebugConsole v-show="bottomPanelStore.activeTab === 'debug-console'" />
+      <LSPStatusPanel v-show="bottomPanelStore.activeTab === 'lsp-status'" />
     </div>
   </div>
 </template>

@@ -376,6 +376,20 @@ export class DaemonLanguageService {
   }
 
   /**
+   * 获取语义 tokens (用于语法高亮同步)
+   */
+  async getSemanticTokens(uri: string): Promise<{ data: number[] } | null> {
+    if (!this.initialized) return null
+    try {
+      const result = await window.electronAPI.daemon.semanticTokens(uri)
+      return result as { data: number[] } | null
+    } catch (error) {
+      console.error('[DaemonLanguageService] getSemanticTokens 失败:', error)
+      return null
+    }
+  }
+
+  /**
    * 监听诊断事件
    */
   onDiagnostics(callback: (params: unknown) => void): () => void {

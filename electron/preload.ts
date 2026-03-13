@@ -2035,8 +2035,45 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
 
     // ============ 智能模式切换 ============
-    setMode: (mode: 'basic' | 'smart'): Promise<void> =>
+    setMode: (mode: 'smart'): Promise<void> =>
       ipcRenderer.invoke('intelligence:setMode', mode),
+
+    // ============ 混合模式: LSP 检测 ============
+    detectLSPServers: (): Promise<{
+      detectedLanguages: Array<{
+        languageId: string
+        serverName: string
+        isInstalled: boolean
+        binaryPath: string | null
+      }>
+    }> =>
+      ipcRenderer.invoke('intelligence:detectLSPServers'),
+
+    getHybridStatus: (): Promise<{
+      installedServers: Array<{
+        languageId: string
+        serverName: string
+        isInstalled: boolean
+        binaryPath: string | null
+      }>
+    }> =>
+      ipcRenderer.invoke('intelligence:getHybridStatus'),
+
+    onHybridStatusChange: (callback: (event: {
+      languageId: string
+      serverName: string
+      status: string
+      errorMessage?: string
+    }) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, event: {
+        languageId: string
+        serverName: string
+        status: string
+        errorMessage?: string
+      }) => callback(event)
+      ipcRenderer.on('intelligence:hybridStatusChange', handler)
+      return () => ipcRenderer.removeListener('intelligence:hybridStatusChange', handler)
+    },
 
     // ============ 项目分析 ============
     analyzeProject: (): Promise<{
@@ -2682,6 +2719,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
     getExternalLspStatus: (): Promise<{ servers: Array<{ languageId: string; status: string }> }> =>
       ipcRenderer.invoke('daemon:getExternalLspStatus'),
+
+    // 语义 tokens
+    semanticTokens: (uri: string): Promise<unknown> =>
+      ipcRenderer.invoke('daemon:semanticTokens', uri),
 
     // 调用层级
     prepareCallHierarchy: (uri: string, line: number, column: number): Promise<unknown> =>
@@ -3497,7 +3538,31 @@ declare global {
         onServiceStatusChange: (callback: (status: LSPServiceStatus) => void) => () => void
 
         // 智能模式切换
-        setMode: (mode: 'basic' | 'smart') => Promise<void>
+        setMode: (mode: 'smart') => Promise<void>
+
+        // 混合模式: LSP 检测
+        detectLSPServers: () => Promise<{
+          detectedLanguages: Array<{
+            languageId: string
+            serverName: string
+            isInstalled: boolean
+            binaryPath: string | null
+          }>
+        }>
+        getHybridStatus: () => Promise<{
+          installedServers: Array<{
+            languageId: string
+            serverName: string
+            isInstalled: boolean
+            binaryPath: string | null
+          }>
+        }>
+        onHybridStatusChange: (callback: (event: {
+          languageId: string
+          serverName: string
+          status: string
+          errorMessage?: string
+        }) => void) => () => void
 
         // 项目分析
         analyzeProject: () => Promise<{
@@ -3727,6 +3792,9 @@ declare global {
         getTodoStats: () => Promise<unknown>
         getUnusedSymbols: (uri: string) => Promise<unknown>
         getExternalLspStatus: () => Promise<{ servers: Array<{ languageId: string; status: string }> }>
+
+        // 语义 tokens
+        semanticTokens: (uri: string) => Promise<unknown>
 
         // 调用层级
         prepareCallHierarchy: (uri: string, line: number, column: number) => Promise<unknown>

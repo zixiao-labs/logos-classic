@@ -16,6 +16,7 @@ import { RenameProvider } from './providers/RenameProvider'
 import { InlayHintsProvider } from './providers/InlayHintsProvider'
 import { RefactorCodeActionProvider } from './providers/RefactorCodeActionProvider'
 import { DocumentSymbolProvider } from './providers/DocumentSymbolProvider'
+import { SemanticTokensProvider } from './providers/SemanticTokensProvider'
 import { DiagnosticsManager } from './DiagnosticsManager'
 import { getWasmLanguageService } from './WasmLanguageService'
 import { daemonService } from '@/services/language/DaemonLanguageService'
@@ -24,7 +25,7 @@ import { WASM_EXCLUSIVE_LANGUAGES, WASM_EXCLUSIVE_EXTENSION_MAP } from '@/servic
 import type { LanguageServerStatus } from '@/types/intelligence'
 
 /** 智能模式 */
-export type IntelligenceMode = 'basic' | 'smart'
+export type IntelligenceMode = 'smart'
 
 /** Tier 1 语言 (TypeScript/JavaScript) - Smart 模式使用 IPC */
 const TIER1_LANGUAGES = [
@@ -34,7 +35,7 @@ const TIER1_LANGUAGES = [
   'javascriptreact',
 ]
 
-/** Daemon 语言 - Smart 模式使用 Rust Daemon */
+/** Daemon 语言 - Smart 模式使用 Rust Daemon (含外部 LSP 代理) */
 const DAEMON_LANGUAGES = [
   'python',
   'go',
@@ -42,6 +43,7 @@ const DAEMON_LANGUAGES = [
   'c',
   'cpp',
   'java',
+  'vue',
 ]
 
 /** 文件扩展名到语言 ID 的映射 */
@@ -67,6 +69,7 @@ const EXT_TO_LANGUAGE: Record<string, string> = {
   '.hxx': 'cpp',
   '.hh': 'cpp',
   '.java': 'java',
+  '.vue': 'vue',
   // WASM-exclusive languages (derived from single source of truth)
   ...WASM_EXCLUSIVE_EXTENSION_MAP,
 }
@@ -359,9 +362,14 @@ export class IntelligenceManager {
       this.handleServerStatusChange.bind(this)
     )
 
-    // 初始化 Daemon 服务
+    // 初始化 Daemon 服务（daemon 内部会自动启动第三方 LSP 代理）
     this.initializeDaemon().catch(error => {
       console.warn('[IntelligenceManager] Daemon initialization skipped:', error?.message || error)
+    })
+
+    // 检测已安装的第三方 LSP（用于 UI 状态展示）
+    this.detectHybridLSPServers().catch((error: Error) => {
+      console.warn('[IntelligenceManager] Hybrid LSP detection skipped:', error?.message || error)
     })
 
     // 初始化 WASM 语言服务 (non-blocking)
@@ -388,6 +396,55 @@ export class IntelligenceManager {
     } catch (error) {
       console.error('[IntelligenceManager] Daemon service initialization failed:', error)
       this.daemonInitialized = false
+    }
+  }
+
+  /**
+   * 检测已安装的第三方 LSP 服务器，更新 store 状态
+   * 先标记为 detected，再查询 daemon 获取真实运行状态
+   */
+  private async detectHybridLSPServers(): Promise<void> {
+    try {
+      const result = await window.electronAPI.intelligence.detectLSPServers()
+      if (!result?.detectedLanguages) return
+
+      const { useIntelligenceStore } = await import('@/stores/intelligence')
+      const store = useIntelligenceStore()
+
+      // 检测到已安装的二进制 → 标记为 detected（尚未启动进程）
+      const servers = result.detectedLanguages
+        .filter(lang => lang.isInstalled)
+        .map(lang => ({
+          languageId: lang.languageId,
+          serverName: lang.serverName,
+          status: 'detected' as const,
+          capabilities: ['completions', 'diagnostics', 'hover', 'definition', 'references', 'rename'],
+        }))
+
+      store.setHybridServers(servers)
+      console.log(`[IntelligenceManager] Detected ${servers.length} installed LSP servers`)
+
+      // 查询 daemon 获取真实进程状态（daemon 按需 spawn）
+      await this.syncHybridStatusFromDaemon(store)
+    } catch (error) {
+      console.warn('[IntelligenceManager] Failed to detect hybrid LSP servers:', error)
+    }
+  }
+
+  /**
+   * 从 daemon 的 lsp_proxy 同步真实的外部 LSP 进程状态
+   */
+  private async syncHybridStatusFromDaemon(store: { updateHybridServerStatus: (languageId: string, status: 'detected' | 'starting' | 'running' | 'error' | 'stopped', errorMessage?: string) => void }): Promise<void> {
+    try {
+      const result = await window.electronAPI?.daemon?.getExternalLspStatus?.()
+      if (!result?.servers) return
+
+      for (const server of result.servers) {
+        const status = server.status === 'running' ? 'running' as const : 'detected' as const
+        store.updateHybridServerStatus(server.languageId, status)
+      }
+    } catch {
+      // daemon 可能尚未启动，忽略
     }
   }
 
@@ -560,6 +617,16 @@ export class IntelligenceManager {
         )
       )
     }
+
+    // Semantic Tokens Provider (仅 daemon 语言 — IPC 语言使用 Monaco 内置 TS worker)
+    if (mode === 'daemon') {
+      this.disposables.push(
+        monaco.languages.registerDocumentSemanticTokensProvider(
+          languageId,
+          new SemanticTokensProvider(mode)
+        )
+      )
+    }
   }
 
   /**
@@ -646,9 +713,6 @@ export class IntelligenceManager {
   async updateDiagnostics(model: monaco.editor.ITextModel): Promise<void> {
     const filePath = model.uri.fsPath
     if (!this.isSupported(filePath)) return
-
-    // Basic 模式的诊断通过 LSP 事件自动更新
-    if (this.currentMode === 'basic') return
 
     // Smart 模式
     try {

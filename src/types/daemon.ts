@@ -109,7 +109,7 @@ export interface DaemonUnusedItem {
 }
 
 /** Daemon 支持的语言列表 */
-export const DAEMON_SUPPORTED_LANGUAGES = ['python', 'go', 'rust', 'c', 'cpp', 'java'] as const
+export const DAEMON_SUPPORTED_LANGUAGES = ['python', 'go', 'rust', 'c', 'cpp', 'java', 'vue'] as const
 export type DaemonSupportedLanguage = typeof DAEMON_SUPPORTED_LANGUAGES[number]
 
 /** 文件扩展名到语言 ID 的映射 */
@@ -126,5 +126,6 @@ export const DAEMON_EXTENSION_MAP: Record<string, DaemonSupportedLanguage> = {
   '.hpp': 'cpp',
   '.hxx': 'cpp',
   '.hh': 'cpp',
-  '.java': 'java'
+  '.java': 'java',
+  '.vue': 'vue'
 }
