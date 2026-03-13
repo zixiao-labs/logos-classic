@@ -102,9 +102,20 @@ const recentCommands = computed<Command[]>(() => {
 const indexingProgress = ref<IndexingProgress | null>(null)
 let unsubscribeProgress: (() => void) | null = null
 let unsubscribeServerStatus: (() => void) | null = null
+let indexingCompleteTimer: ReturnType<typeof setTimeout> | null = null
+const indexingJustCompleted = ref(false)
 
 // LSP 服务器状态
 const lspServers = ref<LanguageServerStatus[]>([])
+
+/** 是否应显示索引进度（索引中 + 完成后保留 3 秒） */
+const showIndexingStatus = computed(() => {
+  if (!indexingProgress.value) return false
+  const phase = indexingProgress.value.phase
+  if (phase === 'scanning' || phase === 'parsing' || phase === 'indexing') return true
+  if (phase === 'ready' && indexingJustCompleted.value) return true
+  return false
+})
 
 let problemsSubscription: monaco.IDisposable | null = null
 let problemsRefreshTimer: ReturnType<typeof setTimeout> | null = null
@@ -588,6 +599,22 @@ onMounted(async () => {
       indexingProgress.value = progress
       // 同步到 intelligence store
       intelligenceStore.setIndexingProgress(progress)
+
+      // 索引完成后保留显示 3 秒
+      if (progress.phase === 'ready') {
+        indexingJustCompleted.value = true
+        if (indexingCompleteTimer) clearTimeout(indexingCompleteTimer)
+        indexingCompleteTimer = setTimeout(() => {
+          indexingJustCompleted.value = false
+        }, 3000)
+      } else if (progress.phase !== 'idle') {
+        // 索引重新开始时取消延迟隐藏
+        indexingJustCompleted.value = false
+        if (indexingCompleteTimer) {
+          clearTimeout(indexingCompleteTimer)
+          indexingCompleteTimer = null
+        }
+      }
     })
 
     // 获取初始服务状态
@@ -673,6 +700,9 @@ onUnmounted(() => {
   }
   if (unsubscribeServerStatus) {
     unsubscribeServerStatus()
+  }
+  if (indexingCompleteTimer) {
+    clearTimeout(indexingCompleteTimer)
   }
 })
 </script>
@@ -948,12 +978,20 @@ onUnmounted(() => {
         <!-- 索引进度 -->
         <span
           class="status-item indexing-status"
-          v-if="indexingProgress && indexingProgress.phase !== 'ready' && indexingProgress.phase !== 'idle'"
+          v-if="showIndexingStatus && indexingProgress"
           :title="indexingProgress.currentFile || indexingProgress.message"
         >
-          <mdui-icon-hourglass-empty class="spinning"></mdui-icon-hourglass-empty>
+          <mdui-icon-hourglass-empty v-if="indexingProgress.phase !== 'ready'" class="spinning"></mdui-icon-hourglass-empty>
+          <mdui-icon-check-circle v-else></mdui-icon-check-circle>
           <span class="indexing-text">{{ indexingProgress.message }}</span>
-          <span class="indexing-progress">{{ indexingProgress.percentage }}%</span>
+          <mdui-linear-progress
+            v-if="indexingProgress.phase !== 'ready'"
+            :value="indexingProgress.percentage"
+            :max="100"
+            class="status-bar-progress"
+          ></mdui-linear-progress>
+          <span v-else class="indexing-progress">OK</span>
+          <span v-if="indexingProgress.phase !== 'ready'" class="indexing-progress">{{ indexingProgress.percentage }}%</span>
         </span>
         <!-- LSP 服务器状态 (汇总) -->
         <span
@@ -961,9 +999,14 @@ onUnmounted(() => {
           class="status-item lsp-status"
           :title="`LSP: ${lspSummary.ready} ready / ${lspSummary.starting} starting / ${lspSummary.error} error`"
         >
-          <mdui-icon-check-circle v-if="lspSummary.error === 0"></mdui-icon-check-circle>
+          <mdui-icon-check-circle v-if="lspSummary.error === 0 && lspSummary.starting === 0"></mdui-icon-check-circle>
+          <mdui-icon-sync v-else-if="lspSummary.starting > 0" class="spinning"></mdui-icon-sync>
           <mdui-icon-error v-else></mdui-icon-error>
           LSP {{ lspSummary.ready }}/{{ lspSummary.starting }}/{{ lspSummary.error }}
+          <mdui-linear-progress
+            v-if="lspSummary.starting > 0"
+            class="status-bar-progress"
+          ></mdui-linear-progress>
         </span>
         <span
           v-for="item in extensionStatusBarLeft"
@@ -1498,6 +1541,23 @@ onUnmounted(() => {
 .indexing-progress {
   font-weight: 500;
   margin-left: 4px;
+}
+
+/* 状态栏内嵌进度条 */
+.status-bar-progress {
+  width: 80px;
+  height: 3px;
+  margin-left: 4px;
+  border-radius: 2px;
+}
+
+.status-bar-progress::part(indicator) {
+  background-color: var(--mdui-color-on-primary);
+}
+
+.status-bar .status-bar-progress {
+  --mdui-color-primary: var(--mdui-color-on-primary);
+  --mdui-color-surface-container-highest: rgba(255, 255, 255, 0.2);
 }
 
 .spinning {
