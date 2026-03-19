@@ -3,7 +3,7 @@ import { join, resolve, sep } from 'path'
 import * as fsSync from 'fs'
 import * as Sentry from '@sentry/electron/main'
 import { registerFileSystemHandlers, registerFileWatcherHandlers, cleanupFileWatchers } from './services/fileService'
-import { registerGitHandlers } from './services/gitService'
+import { registerGitHandlers, cleanupGitRepos } from './services/git'
 import { registerTerminalHandlers, cleanupTerminals } from './services/terminalService'
 import { registerGitHubHandlers } from './services/githubService'
 import { registerGitLabHandlers } from './services/gitlabService'
@@ -310,6 +310,7 @@ app.on('before-quit', (event) => {
   cleanupFileWatchers()
   cleanupTerminals()
   cleanupRemoteConnections()
+  cleanupGitRepos()
 
   // 异步清理，完成后退出
   const asyncCleanup = Promise.all([

@@ -34,6 +34,7 @@ import { RemoteExplorer } from '@/components/Remote'
 import { IntelligenceModeIndicator } from '@/components/StatusBar'
 import { GitOperationIndicator } from '@/components/StatusBar'
 import type { IndexingProgress, LanguageServerStatus } from '@/types/intelligence'
+import { getIntelligenceManager } from '@/services/lsp/IntelligenceManager'
 import { useExtensionUiStore } from '@/stores/extensionUi'
 import { useExtensionPanelsStore } from '@/stores/extensionPanels'
 import { useExtensionStatusBarStore } from '@/stores/extensionStatusBar'
@@ -607,6 +608,11 @@ onMounted(async () => {
         indexingCompleteTimer = setTimeout(() => {
           indexingJustCompleted.value = false
         }, 3000)
+
+        // 索引完成后刷新所有打开文件的诊断，消除索引前的误报
+        getIntelligenceManager().refreshAllOpenDiagnostics().catch(error => {
+          console.warn('[App] Failed to refresh diagnostics after indexing:', error)
+        })
       } else if (progress.phase !== 'idle') {
         // 索引重新开始时取消延迟隐藏
         indexingJustCompleted.value = false
