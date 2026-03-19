@@ -3,6 +3,7 @@
  * Pinia store for managing remote SSH connections
  */
 import { defineStore } from 'pinia'
+import { toRaw } from 'vue'
 
 /** SSH authentication method */
 export type AuthMethod = 'password' | 'key' | 'agent'
@@ -155,7 +156,7 @@ export const useRemoteStore = defineStore('remote', {
       this.connectionError = null
 
       try {
-        const result = await window.electronAPI.remote.connect(config)
+        const result = await window.electronAPI.remote.connect({ ...toRaw(config) })
         if (result.success && result.data) {
           const connection = result.data
           this.connections.push(connection)
@@ -211,7 +212,7 @@ export const useRemoteStore = defineStore('remote', {
         return { success: false, error: 'Remote API not available' }
       }
 
-      return window.electronAPI.remote.testConnection(config)
+      return window.electronAPI.remote.testConnection({ ...toRaw(config) })
     },
 
     /** Save a connection configuration */
@@ -219,7 +220,7 @@ export const useRemoteStore = defineStore('remote', {
       if (!window.electronAPI?.remote) return false
 
       try {
-        const result = await window.electronAPI.remote.saveConnection(config)
+        const result = await window.electronAPI.remote.saveConnection({ ...toRaw(config) })
         if (result.success && result.data) {
           // Update or add to saved connections
           const index = this.savedConnections.findIndex(c => c.id === result.data!.id)

@@ -82,6 +82,7 @@ export class IntelligenceManager {
   private projectRoot: string | null = null
   private fileVersions: Map<string, number> = new Map()
   private statusListenerCleanup: (() => void) | null = null
+  private daemonDiagnosticsCleanup: (() => void) | null = null
   private daemonInitialized = false
   private wasmInitialized = false
 
@@ -393,6 +394,9 @@ export class IntelligenceManager {
       for (const languageId of DAEMON_LANGUAGES) {
         this.registerProvidersForLanguage(languageId, 'daemon')
       }
+
+      // 监听 Daemon 推送的诊断通知 (textDocument/publishDiagnostics)
+      this.setupDaemonDiagnostics()
     } catch (error) {
       console.error('[IntelligenceManager] Daemon service initialization failed:', error)
       this.daemonInitialized = false
@@ -495,6 +499,81 @@ export class IntelligenceManager {
 
       monaco.editor.setModelMarkers(model, 'wasm-lsp', markers)
     })
+  }
+
+  /**
+   * 监听 Daemon 推送的诊断通知 (textDocument/publishDiagnostics)
+   * Daemon 在索引完成、跨文件分析等场景下会主动推送诊断更新
+   */
+  private setupDaemonDiagnostics(): void {
+    this.daemonDiagnosticsCleanup = daemonService.onDiagnostics((params: unknown) => {
+      const data = params as {
+        uri?: string
+        diagnostics?: Array<{
+          range: { start: { line: number; character: number }; end: { line: number; character: number } }
+          message: string
+          severity?: number
+          code?: string | number
+          source?: string
+        }>
+      }
+
+      if (!data?.uri || !data?.diagnostics) return
+
+      // 将 file:// URI 转换为文件路径
+      const filePath = data.uri.startsWith('file://') ? data.uri.replace('file://', '') : data.uri
+      const models = monaco.editor.getModels()
+      const model = models.find(m => m.uri.fsPath === filePath)
+      if (!model) return
+
+      // 仅处理 daemon 语言
+      if (!this.isDaemonLanguage(filePath)) return
+
+      // LSP publishDiagnostics 格式: severity 为数字 (1=Error, 2=Warning, 3=Info, 4=Hint)
+      // range 为 0-based
+      const converted = data.diagnostics.map(d => ({
+        range: {
+          start: { line: d.range.start.line + 1, column: d.range.start.character + 1 },
+          end: { line: d.range.end.line + 1, column: d.range.end.character + 1 }
+        },
+        message: d.message,
+        severity: this.lspSeverityNumberToString(d.severity),
+        code: d.code,
+        source: d.source || 'logos-daemon',
+      }))
+
+      this.diagnosticsManager.setDiagnostics(model, converted)
+    })
+  }
+
+  /**
+   * 将 LSP severity 数字转换为字符串
+   */
+  private lspSeverityNumberToString(severity?: number): 'error' | 'warning' | 'info' | 'hint' {
+    switch (severity) {
+      case 1: return 'error'
+      case 2: return 'warning'
+      case 3: return 'info'
+      case 4: return 'hint'
+      default: return 'error'
+    }
+  }
+
+  /**
+   * 刷新所有打开模型的诊断
+   * 在索引完成后调用以消除误报
+   */
+  async refreshAllOpenDiagnostics(): Promise<void> {
+    const models = monaco.editor.getModels()
+
+    const tasks = models
+      .filter(model => this.isSupported(model.uri.fsPath))
+      .map(model => this.updateDiagnostics(model).catch(error => {
+        console.warn('[IntelligenceManager] Failed to refresh diagnostics for', model.uri.fsPath, error)
+      }))
+
+    await Promise.all(tasks)
+    console.log(`[IntelligenceManager] Refreshed diagnostics for ${tasks.length} open models`)
   }
 
   /**
@@ -808,6 +887,12 @@ export class IntelligenceManager {
     if (this.statusListenerCleanup) {
       this.statusListenerCleanup()
       this.statusListenerCleanup = null
+    }
+
+    // 清理 daemon 诊断监听
+    if (this.daemonDiagnosticsCleanup) {
+      this.daemonDiagnosticsCleanup()
+      this.daemonDiagnosticsCleanup = null
     }
 
     if (this.daemonInitialized) {

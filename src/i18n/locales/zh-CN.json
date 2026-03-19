@@ -41,7 +41,7 @@
     "telemetryInfo2": "我们不会收集您的代码内容、文件路径或任何个人身份信息。",
     "about": "关于",
     "version": "版本 {version}",
-    "copyright": "© 2025～2026 Zixiao System",
+    "copyright": "© 2025～2026 Zixiao Labs Industries",
     "devops": "DevOps / CI/CD",
     "slackWebhook": "Slack Webhook URL",
     "slackWebhookDesc": "用于发送构建通知到 Slack (可选)",

@@ -156,7 +156,7 @@ export default defineConfig({
             sourcemap: true,
           outDir: 'dist-electron',
           rollupOptions: {
-            external: ['electron', 'node-pty', 'ssh2']
+            external: ['electron', 'node-pty', 'ssh2', '@sentry/electron/main', 'thunderbringer']
           }
         }
       }
@@ -196,7 +196,8 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),
-      '@shared': resolve(__dirname, 'shared')
+      '@shared': resolve(__dirname, 'shared'),
+      '@sentry/electron/renderer': resolve(__dirname, 'node_modules/@sentry/electron/renderer/index.js')
     }
   },
   build: {
