@@ -54,12 +54,18 @@ static CONFIGS: &[ExternalServerConfig] = &[
         command: "typescript-language-server",
         args: &["--stdio"],
     },
-    // Vue — volar / vue-language-server
+    // Vue — prefer @vue/language-server (Volar 2.x), fallback to vue-language-server
     ExternalServerConfig {
         language_id: "vue",
         command: "vue-language-server",
         args: &["--stdio"],
     },
+];
+
+/// Alternative commands to try for Vue language server
+pub static VUE_FALLBACK_COMMANDS: &[&str] = &[
+    "vue-language-server",
+    "volar-server",
 ];
 
 /// Look up the server config for a given language ID

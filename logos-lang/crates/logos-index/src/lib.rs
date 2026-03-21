@@ -4,6 +4,11 @@ pub mod adapter;
 pub mod comments;
 pub mod c_adapter;
 pub mod cpp_adapter;
+pub mod dep_cargo;
+pub mod dep_go;
+pub mod dep_npm;
+pub mod dep_python;
+pub mod dependency_index;
 pub mod go_adapter;
 pub mod incremental;
 pub mod indexer;
@@ -13,6 +18,7 @@ pub mod python_adapter;
 pub mod rust_adapter;
 pub mod symbol_table;
 pub mod typescript_adapter;
+pub mod vue_sfc;
 
 pub use adapter::{
     AnalysisResult, CallInfo, ExportInfo, ImportInfo, ImportItem, LanguageAdapter,
@@ -21,6 +27,11 @@ pub use adapter::{
 pub use comments::{CommentScanner, ScannerConfig, TodoIndex, TodoItem, TodoKind};
 pub use c_adapter::CAdapter;
 pub use cpp_adapter::CppAdapter;
+pub use dep_cargo::CargoResolver;
+pub use dep_go::GoResolver;
+pub use dep_npm::NpmResolver;
+pub use dep_python::PythonResolver;
+pub use dependency_index::{DependencyIndex, DependencyInfo, DependencyResolver, DependencySymbol};
 pub use go_adapter::GoAdapter;
 pub use incremental::IncrementalIndexer;
 pub use indexer::{IndexingProgressEvent, IndexingStats, ProjectIndexer};

@@ -184,6 +184,8 @@ fn analyze_include(node: &Node, ctx: &mut AnalysisContext) {
                 }],
                 is_type_only: false,
                 location: node_to_range(node),
+                is_external: false,
+                package_name: None,
             });
         }
     }

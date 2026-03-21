@@ -33,6 +33,58 @@ impl TypeScriptAdapter {
         let mut parser = self.parser.lock().ok()?;
         parser.parse(source, None)
     }
+
+    /// Analyze a Vue Single-File Component by extracting and parsing the script block
+    fn analyze_vue_sfc(&self, uri: &str, source: &str) -> AnalysisResult {
+        let sfc = crate::vue_sfc::parse_sfc(source);
+
+        let script = match sfc.main_script() {
+            Some(s) => s,
+            None => return AnalysisResult::default(),
+        };
+
+        let tree = match self.parse(&script.content) {
+            Some(t) => t,
+            None => return AnalysisResult::default(),
+        };
+
+        let mut context = AnalysisContext {
+            uri: uri.to_string(),
+            source: &script.content,
+            result: AnalysisResult::default(),
+            scope_stack: Vec::new(),
+            is_exported: false,
+        };
+
+        analyze_node(&tree.root_node(), &mut context);
+
+        // Adjust all ranges to account for the script block's line offset within the SFC
+        let line_offset = script.start_line;
+        for sym in &mut context.result.symbols {
+            sym.location.range = crate::vue_sfc::offset_range(sym.location.range, line_offset);
+            sym.location.selection_range =
+                crate::vue_sfc::offset_range(sym.location.selection_range, line_offset);
+
+            // In <script setup>, all top-level bindings are auto-exported to the template
+            if script.is_setup() && sym.parent.is_none() {
+                sym.exported = true;
+            }
+        }
+        for imp in &mut context.result.imports {
+            imp.location = crate::vue_sfc::offset_range(imp.location, line_offset);
+        }
+        for exp in &mut context.result.exports {
+            exp.location = crate::vue_sfc::offset_range(exp.location, line_offset);
+        }
+        for call in &mut context.result.calls {
+            call.location = crate::vue_sfc::offset_range(call.location, line_offset);
+        }
+        for rel in &mut context.result.type_relations {
+            rel.location = crate::vue_sfc::offset_range(rel.location, line_offset);
+        }
+
+        context.result
+    }
 }
 
 impl Default for TypeScriptAdapter {
@@ -47,10 +99,15 @@ impl LanguageAdapter for TypeScriptAdapter {
     }
 
     fn file_extensions(&self) -> &[&str] {
-        &["ts", "tsx", "js", "jsx", "mts", "mjs", "cts", "cjs"]
+        &["ts", "tsx", "js", "jsx", "mts", "mjs", "cts", "cjs", "vue"]
     }
 
     fn analyze(&self, uri: &str, source: &str) -> AnalysisResult {
+        // For Vue SFC files, extract the script block and analyze it
+        if uri.ends_with(".vue") {
+            return self.analyze_vue_sfc(uri, source);
+        }
+
         let tree = match self.parse(source) {
             Some(t) => t,
             None => return AnalysisResult::default(),
@@ -184,6 +241,8 @@ fn analyze_import(node: &Node, ctx: &mut AnalysisContext) {
         items: Vec::new(),
         is_type_only: false,
         location: node_to_range(node),
+        is_external: false,
+        package_name: None,
     };
 
     // Check for type-only import
@@ -225,6 +284,19 @@ fn analyze_import(node: &Node, ctx: &mut AnalysisContext) {
     }
 
     if !import.module_path.is_empty() {
+        // Mark external package imports (non-relative paths)
+        if !import.module_path.starts_with('.') && !import.module_path.starts_with('/') {
+            import.is_external = true;
+            // Extract package name: "@scope/pkg" or "pkg" (strip subpath)
+            let path = &import.module_path;
+            import.package_name = Some(if path.starts_with('@') {
+                // Scoped package: take @scope/name
+                path.splitn(3, '/').take(2).collect::<Vec<_>>().join("/")
+            } else {
+                // Regular package: take first segment
+                path.split('/').next().unwrap_or(path).to_string()
+            });
+        }
         ctx.result.imports.push(import);
     }
 }

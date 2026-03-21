@@ -5,6 +5,11 @@
 use crate::adapter::{AnalysisResult, LanguageAdapter};
 use crate::c_adapter::CAdapter;
 use crate::cpp_adapter::CppAdapter;
+use crate::dep_cargo::CargoResolver;
+use crate::dep_go::GoResolver;
+use crate::dep_npm::NpmResolver;
+use crate::dep_python::PythonResolver;
+use crate::dependency_index::{self, DependencyIndex, DependencyResolver};
 use crate::go_adapter::GoAdapter;
 use crate::java_adapter::JavaAdapter;
 use crate::python_adapter::PythonAdapter;
@@ -13,7 +18,7 @@ use crate::symbol_table::{CallSite, CallType, ProjectIndex};
 use crate::typescript_adapter::TypeScriptAdapter;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Project indexer that coordinates language adapters
 pub struct ProjectIndexer {
@@ -21,6 +26,10 @@ pub struct ProjectIndexer {
     pub index: Arc<ProjectIndex>,
     /// Available language adapters
     adapters: Vec<Box<dyn LanguageAdapter>>,
+    /// Dependency index (lazily initialized)
+    dep_index: Mutex<Option<DependencyIndex>>,
+    /// Dependency resolvers
+    dep_resolvers: Vec<Box<dyn DependencyResolver>>,
 }
 
 impl ProjectIndexer {
@@ -28,6 +37,8 @@ impl ProjectIndexer {
         let mut indexer = Self {
             index: Arc::new(ProjectIndex::new()),
             adapters: Vec::new(),
+            dep_index: Mutex::new(None),
+            dep_resolvers: Vec::new(),
         };
 
         // Register built-in adapters
@@ -52,6 +63,12 @@ impl ProjectIndexer {
         if let Ok(java_adapter) = JavaAdapter::new() {
             indexer.register_adapter(Box::new(java_adapter));
         }
+
+        // Register built-in dependency resolvers
+        indexer.dep_resolvers.push(Box::new(NpmResolver));
+        indexer.dep_resolvers.push(Box::new(CargoResolver));
+        indexer.dep_resolvers.push(Box::new(PythonResolver));
+        indexer.dep_resolvers.push(Box::new(GoResolver));
 
         indexer
     }
@@ -273,6 +290,28 @@ impl ProjectIndexer {
     /// Get the project index
     pub fn get_index(&self) -> Arc<ProjectIndex> {
         Arc::clone(&self.index)
+    }
+
+    /// Index dependencies for the workspace (lazy — call on first use)
+    pub fn index_dependencies(&self, root: &Path) {
+        let mut guard = self.dep_index.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_some() {
+            return; // Already indexed
+        }
+        let index = dependency_index::index_dependencies(root, &self.dep_resolvers, &self.adapters);
+        *guard = Some(index);
+    }
+
+    /// Get the dependency index (returns None if not yet indexed)
+    pub fn get_dependency_index(&self) -> Option<DependencyIndex> {
+        let guard = self.dep_index.lock().unwrap_or_else(|e| e.into_inner());
+        guard.clone()
+    }
+
+    /// Check if a symbol name exists in dependencies
+    pub fn is_dependency_symbol(&self, name: &str) -> bool {
+        let guard = self.dep_index.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref().is_some_and(|idx| idx.contains(name))
     }
 }
 

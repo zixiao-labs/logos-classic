@@ -6,7 +6,7 @@
 use crate::type_infer::{Type, TypeContext};
 use logos_core::{Diagnostic, Range, Symbol, SymbolKind};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Type check result for a single expression or statement
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +119,10 @@ pub struct TypeChecker {
     errors: Vec<TypeCheckError>,
     /// Configuration
     config: TypeCheckConfig,
+    /// Known external symbol names (from dependency index) — these are
+    /// treated as defined but with unknown types, preventing false
+    /// UndefinedVariable/UndefinedFunction errors for imported deps.
+    external_symbols: HashSet<String>,
 }
 
 /// Function signature for type checking
@@ -142,6 +146,7 @@ impl TypeChecker {
             functions: HashMap::new(),
             errors: Vec::new(),
             config: TypeCheckConfig::default(),
+            external_symbols: HashSet::new(),
         }
     }
 
@@ -152,7 +157,20 @@ impl TypeChecker {
             functions: HashMap::new(),
             errors: Vec::new(),
             config,
+            external_symbols: HashSet::new(),
         }
+    }
+
+    /// Register external symbol names from the dependency index.
+    /// These symbols are treated as defined with `Type::Unknown`, preventing
+    /// false UndefinedVariable/UndefinedFunction errors for library imports.
+    pub fn register_external_symbols(&mut self, names: impl IntoIterator<Item = String>) {
+        self.external_symbols.extend(names);
+    }
+
+    /// Check if a name is a known external symbol
+    fn is_external_symbol(&self, name: &str) -> bool {
+        self.external_symbols.contains(name)
     }
 
     /// Register a function signature
@@ -234,6 +252,9 @@ impl TypeChecker {
             }
 
             sig.return_type
+        } else if self.is_external_symbol(name) {
+            // Known external function — accept any args, return Unknown
+            Type::Unknown
         } else {
             self.errors.push(TypeCheckError {
                 kind: TypeCheckErrorKind::UndefinedFunction,
@@ -310,6 +331,9 @@ impl TypeChecker {
     pub fn get_variable_type(&mut self, name: &str, range: Range) -> Type {
         if let Some(ty) = self.context.get(name) {
             ty.clone()
+        } else if self.is_external_symbol(name) {
+            // Known external symbol — return Unknown type (no false positive)
+            Type::Unknown
         } else {
             self.errors.push(TypeCheckError {
                 kind: TypeCheckErrorKind::UndefinedVariable,
@@ -431,6 +455,30 @@ mod tests {
         let mut checker = TypeChecker::new();
         let ty = checker.get_variable_type("undefined_var", test_range());
         assert_eq!(ty, Type::Unknown);
+        assert_eq!(checker.errors().len(), 1);
+        assert_eq!(checker.errors()[0].kind, TypeCheckErrorKind::UndefinedVariable);
+    }
+
+    #[test]
+    fn test_external_symbols_no_false_positive() {
+        let mut checker = TypeChecker::new();
+        checker.register_external_symbols(vec![
+            "useState".to_string(),
+            "React".to_string(),
+        ]);
+
+        // External variable — should not produce UndefinedVariable
+        let ty = checker.get_variable_type("React", test_range());
+        assert_eq!(ty, Type::Unknown);
+        assert!(checker.errors().is_empty());
+
+        // External function — should not produce UndefinedFunction
+        let ret = checker.check_function_call("useState", &[Type::Int], test_range());
+        assert_eq!(ret, Type::Unknown);
+        assert!(checker.errors().is_empty());
+
+        // Genuinely undefined — should still produce an error
+        checker.get_variable_type("undeclaredVar", test_range());
         assert_eq!(checker.errors().len(), 1);
         assert_eq!(checker.errors()[0].kind, TypeCheckErrorKind::UndefinedVariable);
     }

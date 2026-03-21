@@ -9,8 +9,10 @@ description = "Symbol indexing for Logos language service"
 [dependencies]
 logos-core.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 regex.workspace = true
 dashmap = "6.0"
+toml = "0.8"
 tree-sitter.workspace = true
 tree-sitter-typescript.workspace = true
 tree-sitter-python.workspace = true
@@ -19,6 +21,7 @@ tree-sitter-rust.workspace = true
 tree-sitter-c.workspace = true
 tree-sitter-cpp.workspace = true
 tree-sitter-java.workspace = true
+log = "0.4"
 
 [dev-dependencies]
 tempfile = "3.10"

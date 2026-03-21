@@ -190,6 +190,8 @@ fn analyze_import(node: &Node, ctx: &mut AnalysisContext) {
                         }],
                         is_type_only: false,
                         location: node_to_range(node),
+                        is_external: false,
+                        package_name: None,
                     });
                 }
                 "aliased_import" => {
@@ -210,6 +212,8 @@ fn analyze_import(node: &Node, ctx: &mut AnalysisContext) {
                             }],
                             is_type_only: false,
                             location: node_to_range(node),
+                            is_external: false,
+                            package_name: None,
                         });
                     }
                 }
@@ -231,6 +235,8 @@ fn analyze_import_from(node: &Node, ctx: &mut AnalysisContext) {
         items: Vec::new(),
         is_type_only: false,
         location: node_to_range(node),
+        is_external: false,
+        package_name: None,
     };
 
     for i in 0..node.named_child_count() {

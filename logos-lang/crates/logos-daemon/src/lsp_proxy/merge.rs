@@ -3,6 +3,59 @@
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+/// Policy controlling which internal diagnostics are emitted
+#[derive(Debug, Clone)]
+pub enum DiagnosticPolicy {
+    /// Include all internal diagnostics (no external LSP coverage)
+    All,
+    /// Suppress specific diagnostic codes when external LSP is active
+    SuppressCodes(Vec<&'static str>),
+    /// Suppress all internal diagnostics (external LSP covers everything)
+    SuppressAll,
+}
+
+/// Determine the diagnostic policy for a language based on external LSP availability
+pub fn get_diagnostic_policy(language_id: &str, has_external_lsp: bool) -> DiagnosticPolicy {
+    if !has_external_lsp {
+        return DiagnosticPolicy::All;
+    }
+    match language_id {
+        // tsserver / volar covers these completely
+        "typescript" | "typescriptreact" | "javascript" | "javascriptreact" | "vue" => {
+            DiagnosticPolicy::SuppressAll
+        }
+        // External LSP covers type checking; keep daemon-unique diagnostics (e.g. unused code)
+        "rust" | "python" | "go" | "c" | "cpp" | "java" => DiagnosticPolicy::SuppressCodes(vec![
+            "undefined-variable",
+            "undefined-function",
+            "type-mismatch",
+            "argument-count",
+            "return-type-mismatch",
+            "nullable-access",
+        ]),
+        _ => DiagnosticPolicy::All,
+    }
+}
+
+/// Apply the diagnostic policy to filter internal diagnostics
+fn apply_policy(items: &[Value], policy: &DiagnosticPolicy) -> Vec<Value> {
+    match policy {
+        DiagnosticPolicy::All => items.to_vec(),
+        DiagnosticPolicy::SuppressAll => Vec::new(),
+        DiagnosticPolicy::SuppressCodes(codes) => items
+            .iter()
+            .filter(|item| {
+                let code = item
+                    .get("code")
+                    .and_then(|c| c.as_str())
+                    .unwrap_or("");
+                !codes.contains(&code)
+            })
+            .cloned()
+            .collect(),
+    }
+}
+
 /// Merge completion lists: combine both arrays, dedup by label
 pub fn merge_completion(internal: Value, external: Option<Value>) -> Value {
     let external = match external {
@@ -89,19 +142,15 @@ pub fn merge_references(internal: Value, external: Option<Value>) -> Value {
     json!(merged)
 }
 
-/// Merge diagnostics: combine both, tag source
-pub fn merge_diagnostics(internal: Value, external: Option<Value>) -> Value {
-    let external = match external {
-        Some(v) => v,
-        None => return internal,
-    };
-
+/// Merge diagnostics: combine both, tag source, apply policy to internal
+pub fn merge_diagnostics(internal: Value, external: Option<Value>, policy: &DiagnosticPolicy) -> Value {
     let mut items = Vec::new();
 
-    // Tag internal diagnostics
+    // Filter and tag internal diagnostics according to policy
     if let Some(internal_items) = internal.get("items").and_then(|v| v.as_array()) {
-        for item in internal_items {
-            let mut tagged = item.clone();
+        let filtered = apply_policy(internal_items, policy);
+        for item in filtered {
+            let mut tagged = item;
             if let Some(obj) = tagged.as_object_mut() {
                 obj.insert("source".to_string(), json!("logos"));
             }
@@ -109,14 +158,16 @@ pub fn merge_diagnostics(internal: Value, external: Option<Value>) -> Value {
         }
     }
 
-    // Tag external diagnostics
-    if let Some(external_items) = external.get("items").and_then(|v| v.as_array()) {
-        for item in external_items {
-            let mut tagged = item.clone();
-            if let Some(obj) = tagged.as_object_mut() {
-                obj.insert("source".to_string(), json!("lsp"));
+    // Tag external diagnostics (always included)
+    if let Some(ref ext) = external {
+        if let Some(external_items) = ext.get("items").and_then(|v| v.as_array()) {
+            for item in external_items {
+                let mut tagged = item.clone();
+                if let Some(obj) = tagged.as_object_mut() {
+                    obj.insert("source".to_string(), json!("lsp"));
+                }
+                items.push(tagged);
             }
-            items.push(tagged);
         }
     }
 

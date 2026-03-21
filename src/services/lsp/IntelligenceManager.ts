@@ -85,6 +85,7 @@ export class IntelligenceManager {
   private daemonDiagnosticsCleanup: (() => void) | null = null
   private daemonInitialized = false
   private wasmInitialized = false
+  private volarPromptShown = false
 
   /** 当前模式 */
   private currentMode: IntelligenceMode = 'smart'
@@ -742,6 +743,11 @@ export class IntelligenceManager {
   openFile(filePath: string, content: string): void {
     if (!this.isSupported(filePath)) return
 
+    // Check for Volar when opening Vue files
+    if (filePath.endsWith('.vue')) {
+      this.checkVolarInstallation()
+    }
+
     // WASM-exclusive languages: route to WASM service
     if (this.isWasmLanguage(filePath)) {
       if (this.wasmInitialized) {
@@ -904,6 +910,39 @@ export class IntelligenceManager {
       wasmService.dispose()
       this.wasmInitialized = false
     }
+  }
+
+  /**
+   * Check if Volar (Vue language server) is installed, prompt if not
+   */
+  private checkVolarInstallation(): void {
+    if (this.volarPromptShown) return
+    this.volarPromptShown = true
+
+    // Ask the main process to check Volar installation via generic IPC
+    const api = window.electronAPI as Record<string, unknown> | undefined
+    const intelligence = api?.intelligence as Record<string, unknown> | undefined
+    const checkFn = intelligence?.checkVolarInstalled as (() => Promise<boolean>) | undefined
+    if (!checkFn) return
+
+    checkFn().then((installed: boolean) => {
+      if (!installed) {
+        const msg = 'Vue language server (Volar) not found. For better Vue support, run: npm install -g @vue/language-server'
+        console.warn('[Intelligence]', msg)
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const mdui = require('mdui')
+          mdui.snackbar({
+            message: msg,
+            action: 'Dismiss',
+          })
+        } catch {
+          // Fallback: just log
+        }
+      }
+    }).catch(() => {
+      // IPC not available — silently ignore
+    })
   }
 
   /**

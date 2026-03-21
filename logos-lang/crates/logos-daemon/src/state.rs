@@ -87,6 +87,10 @@ impl State {
                         log::warn!("Indexing error: {}", e);
                     }
                 }
+
+                // Index dependencies (lazy — runs after project files)
+                log::info!("Indexing dependencies...");
+                indexer.index_dependencies(&root_path);
             }
         }
 
