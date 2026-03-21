@@ -61,14 +61,34 @@ impl LanguageAdapter for RustAdapter {
     }
 
     fn resolve_import(&self, from_file: &Path, import_path: &str) -> Option<std::path::PathBuf> {
-        // Crate-relative and module paths cannot be resolved to files
-        if import_path.contains("::")
-            || import_path.starts_with("crate")
-            || import_path.starts_with("super")
-            || import_path.starts_with("self")
-        {
+        if import_path.starts_with("crate::") {
+            // crate::module::item → resolve relative to crate root (src/)
+            let crate_root = find_crate_root(from_file)?;
+            let segments: Vec<&str> = import_path.split("::").skip(1).collect(); // skip "crate"
+            return resolve_module_segments(&crate_root, &segments);
+        }
+
+        if import_path.starts_with("super::") {
+            // super::module → resolve relative to parent directory
+            let parent_dir = from_file.parent()?.parent()?; // go up from file, then up one more
+            let segments: Vec<&str> = import_path.split("::").skip(1).collect(); // skip "super"
+            return resolve_module_segments(parent_dir, &segments);
+        }
+
+        if import_path.starts_with("self::") {
+            // self::module → resolve relative to current directory
+            let current_dir = from_file.parent()?;
+            let segments: Vec<&str> = import_path.split("::").skip(1).collect(); // skip "self"
+            return resolve_module_segments(current_dir, &segments);
+        }
+
+        // External crate imports (std::, tokio::, serde::, etc.) are not resolvable
+        // to local files.
+        if import_path.contains("::") {
             return None;
         }
+
+        // Simple module name (no ::) — look for sibling file or directory
         let parent_dir = from_file.parent()?;
         let rs_file = parent_dir.join(format!("{}.rs", import_path));
         if rs_file.exists() {
@@ -80,6 +100,61 @@ impl LanguageAdapter for RustAdapter {
         }
         None
     }
+}
+
+/// Find the crate root directory (the `src/` directory containing lib.rs or main.rs).
+/// Walks upward from the given file until it finds a directory containing lib.rs or main.rs.
+fn find_crate_root(from_file: &Path) -> Option<&Path> {
+    let mut dir = from_file.parent()?;
+    loop {
+        if dir.join("lib.rs").exists() || dir.join("main.rs").exists() {
+            return Some(dir);
+        }
+        // Check if we're in a `src` directory
+        if dir.file_name().and_then(|n| n.to_str()) == Some("src") {
+            return Some(dir);
+        }
+        dir = dir.parent()?;
+    }
+}
+
+/// Resolve a sequence of module segments to a file path.
+/// For `["module", "item"]`, tries `base/module/item.rs`, `base/module/item/mod.rs`,
+/// and `base/module.rs` (where "item" might be a symbol, not a module).
+fn resolve_module_segments(base: &Path, segments: &[&str]) -> Option<std::path::PathBuf> {
+    if segments.is_empty() {
+        return None;
+    }
+
+    // Try full path: base/seg1/seg2/.../segN.rs
+    let full_path: std::path::PathBuf = segments.iter().collect();
+    let rs_file = base.join(&full_path).with_extension("rs");
+    if rs_file.exists() {
+        return Some(rs_file);
+    }
+
+    // Try directory: base/seg1/seg2/.../segN/mod.rs
+    let mod_file = base.join(&full_path).join("mod.rs");
+    if mod_file.exists() {
+        return Some(mod_file);
+    }
+
+    // The last segment might be an item name (not a module).
+    // Try resolving without it: base/seg1/.../segN-1.rs
+    if segments.len() > 1 {
+        let parent_segments = &segments[..segments.len() - 1];
+        let parent_path: std::path::PathBuf = parent_segments.iter().collect();
+        let parent_rs = base.join(&parent_path).with_extension("rs");
+        if parent_rs.exists() {
+            return Some(parent_rs);
+        }
+        let parent_mod = base.join(&parent_path).join("mod.rs");
+        if parent_mod.exists() {
+            return Some(parent_mod);
+        }
+    }
+
+    None
 }
 
 struct AnalysisContext<'a> {
@@ -153,28 +228,209 @@ fn analyze_node(node: &Node, ctx: &mut AnalysisContext) {
 }
 
 fn analyze_use(node: &Node, ctx: &mut AnalysisContext) {
-    // `use foo::bar as baz;`
-    // In Rust grammar, the tree can be nested. We'll grab the whole text as module_path.
-    let text = ctx.get_text(node);
-    let module_path = text
-        .trim()
-        .trim_start_matches("use")
-        .trim_end_matches(';')
-        .trim()
-        .to_string();
-    if module_path.is_empty() {
-        return;
-    }
-    ctx.result.imports.push(ImportInfo {
-        module_path: module_path.clone(),
-        items: vec![ImportItem {
-            name: module_path,
+    // Walk into the use_declaration's child (the argument after `use` keyword).
+    // Possible shapes:
+    //   scoped_identifier        – use std::collections::HashMap;
+    //   scoped_use_list          – use std::collections::{HashSet, BTreeMap};
+    //   use_as_clause            – use std::io::Result as IoResult;
+    //   use_wildcard             – use std::fmt::*;
+    //   identifier               – use serde;
+    let arg = match node.named_child(0) {
+        Some(n) => n,
+        None => return,
+    };
+
+    // Determine the root path prefix and whether this is an external import.
+    let full_text = ctx.get_text(&arg);
+    let (is_external, package_name) = classify_use_path(&full_text);
+
+    let mut items: Vec<ImportItem> = Vec::new();
+    let module_path = collect_use_items(&arg, ctx, &mut items);
+
+    // If no specific items were collected (e.g. plain `scoped_identifier`), treat
+    // the last segment as the imported item.
+    if items.is_empty() && !module_path.is_empty() {
+        let last_segment = module_path.rsplit("::").next().unwrap_or(&module_path).to_string();
+        items.push(ImportItem {
+            name: last_segment,
             alias: None,
             is_type: false,
-        }],
+        });
+    }
+
+    if module_path.is_empty() && items.is_empty() {
+        return;
+    }
+
+    ctx.result.imports.push(ImportInfo {
+        module_path,
+        items,
         is_type_only: false,
         location: node_to_range(node),
+        is_external,
+        package_name,
     });
+}
+
+/// Classify a use path to determine if it's an external crate import.
+/// Returns (is_external, package_name).
+fn classify_use_path(path: &str) -> (bool, Option<String>) {
+    if path.starts_with("crate::") || path.starts_with("self::") || path.starts_with("super::") {
+        // Crate-internal import
+        (false, None)
+    } else if path.starts_with("std::") || path.starts_with("core::") || path.starts_with("alloc::") {
+        // Standard library — technically external but well-known
+        let pkg = path.split("::").next().unwrap_or(path);
+        (true, Some(pkg.to_string()))
+    } else {
+        // External crate (e.g. serde, tokio, etc.)
+        let pkg = path.split("::").next().unwrap_or(path);
+        if pkg == "crate" || pkg == "self" || pkg == "super" {
+            (false, None)
+        } else {
+            (true, Some(pkg.to_string()))
+        }
+    }
+}
+
+/// Recursively collect import items from a use-tree node.
+/// Returns the module path prefix for the import.
+fn collect_use_items(node: &Node, ctx: &AnalysisContext, items: &mut Vec<ImportItem>) -> String {
+    match node.kind() {
+        "scoped_identifier" => {
+            // e.g. std::collections::HashMap — the full path is the module_path,
+            // the last identifier is the item.
+            ctx.get_text(node)
+        }
+        "identifier" | "crate" | "super" | "self" => {
+            ctx.get_text(node)
+        }
+        "scoped_use_list" => {
+            // e.g. std::collections::{HashSet, BTreeMap}
+            // Has a path child (scoped_identifier or identifier) and a use_list child.
+            let mut prefix = String::new();
+            let mut list_node = None;
+            for i in 0..node.named_child_count() {
+                if let Some(child) = node.named_child(i) {
+                    match child.kind() {
+                        "use_list" => list_node = Some(child),
+                        _ => prefix = ctx.get_text(&child),
+                    }
+                }
+            }
+            if let Some(list) = list_node {
+                collect_use_list(&list, ctx, &prefix, items);
+            }
+            prefix
+        }
+        "use_as_clause" => {
+            // e.g. std::io::Result as IoResult
+            // First named child is the path, second named child is the alias identifier.
+            let mut path = String::new();
+            let mut alias = None;
+            for i in 0..node.named_child_count() {
+                if let Some(child) = node.named_child(i) {
+                    if i == 0 {
+                        path = ctx.get_text(&child);
+                    } else {
+                        alias = Some(ctx.get_text(&child));
+                    }
+                }
+            }
+            let last_segment = path.rsplit("::").next().unwrap_or(&path).to_string();
+            items.push(ImportItem {
+                name: last_segment,
+                alias,
+                is_type: false,
+            });
+            path
+        }
+        "use_wildcard" => {
+            // e.g. std::fmt::*
+            // First named child is the path prefix.
+            let mut prefix = String::new();
+            for i in 0..node.named_child_count() {
+                if let Some(child) = node.named_child(i) {
+                    prefix = ctx.get_text(&child);
+                }
+            }
+            items.push(ImportItem {
+                name: "*".to_string(),
+                alias: None,
+                is_type: false,
+            });
+            prefix
+        }
+        _ => {
+            ctx.get_text(node)
+        }
+    }
+}
+
+/// Collect items from a `use_list` node (the `{A, B, C}` part).
+fn collect_use_list(node: &Node, ctx: &AnalysisContext, prefix: &str, items: &mut Vec<ImportItem>) {
+    for i in 0..node.named_child_count() {
+        if let Some(child) = node.named_child(i) {
+            match child.kind() {
+                "identifier" => {
+                    items.push(ImportItem {
+                        name: ctx.get_text(&child),
+                        alias: None,
+                        is_type: false,
+                    });
+                }
+                "use_as_clause" => {
+                    let mut name = String::new();
+                    let mut alias = None;
+                    for j in 0..child.named_child_count() {
+                        if let Some(inner) = child.named_child(j) {
+                            if j == 0 {
+                                name = ctx.get_text(&inner);
+                            } else {
+                                alias = Some(ctx.get_text(&inner));
+                            }
+                        }
+                    }
+                    items.push(ImportItem {
+                        name,
+                        alias,
+                        is_type: false,
+                    });
+                }
+                "scoped_use_list" => {
+                    // Nested use list, e.g. {fmt::{self, Display}, io}
+                    let mut sub_items: Vec<ImportItem> = Vec::new();
+                    let sub_prefix = collect_use_items(&child, ctx, &mut sub_items);
+                    // Prefix the nested items with the combined path
+                    let full_prefix = if prefix.is_empty() {
+                        sub_prefix
+                    } else {
+                        format!("{}::{}", prefix, sub_prefix)
+                    };
+                    for item in sub_items {
+                        // Qualify the item name with the nested prefix for clarity
+                        let _ = &full_prefix; // already recorded in module_path
+                        items.push(item);
+                    }
+                }
+                "use_wildcard" => {
+                    items.push(ImportItem {
+                        name: "*".to_string(),
+                        alias: None,
+                        is_type: false,
+                    });
+                }
+                "self" => {
+                    items.push(ImportItem {
+                        name: "self".to_string(),
+                        alias: None,
+                        is_type: false,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 fn push_symbol(ctx: &mut AnalysisContext, name: String, kind: SymbolKind, node: &Node, name_node: &Node, exported: bool) -> SymbolId {
@@ -243,7 +499,7 @@ fn analyze_struct(node: &Node, ctx: &mut AnalysisContext) {
 
     if !lifetimes.is_empty() {
         builder = builder.type_info(TypeInfo {
-            type_expr: name,
+            type_expr: name.clone(),
             nullable: false,
             type_params: lifetimes,
             return_type: None,
@@ -251,7 +507,110 @@ fn analyze_struct(node: &Node, ctx: &mut AnalysisContext) {
         });
     }
 
-    ctx.result.symbols.push(builder.build());
+    let struct_sym = builder.build();
+    let struct_id = struct_sym.id;
+    ctx.result.symbols.push(struct_sym);
+
+    // Extract struct fields from field_declaration_list
+    for i in 0..node.named_child_count() {
+        if let Some(child) = node.named_child(i) {
+            if child.kind() == "field_declaration_list" {
+                extract_struct_fields(&child, ctx, struct_id, &name);
+            }
+        }
+    }
+}
+
+/// Extract individual field declarations from a field_declaration_list.
+fn extract_struct_fields(list_node: &Node, ctx: &mut AnalysisContext, parent_id: SymbolId, parent_name: &str) {
+    for i in 0..list_node.named_child_count() {
+        if let Some(field_node) = list_node.named_child(i) {
+            if field_node.kind() != "field_declaration" {
+                continue;
+            }
+
+            // Find the field name (field_identifier)
+            let field_name_node = match find_child_by_kind(&field_node, "field_identifier") {
+                Some(n) => n,
+                None => continue,
+            };
+            let field_name = ctx.get_text(&field_name_node);
+
+            // Determine field visibility
+            let field_vis = extract_visibility(&field_node, ctx);
+
+            // Extract field type — find the type node (comes after the `:`)
+            let field_type = extract_field_type(&field_node, ctx);
+
+            let field_exported = matches!(field_vis, Visibility::Public);
+            let location = make_location(&ctx.uri, node_to_range(&field_node), node_to_range(&field_name_node));
+            let mut builder = SymbolBuilder::new(field_name.clone(), SymbolKind::Field, location)
+                .parent(parent_id)
+                .exported(field_exported)
+                .visibility(field_vis)
+                .qualified_name(ctx.qualified_name(&format!("{}::{}", parent_name, field_name)));
+
+            if let Some(type_info) = field_type {
+                builder = builder.type_info(type_info);
+            }
+
+            ctx.result.symbols.push(builder.build());
+        }
+    }
+}
+
+/// Find the first child with a given kind.
+fn find_child_by_kind<'a>(node: &'a Node<'a>, kind: &str) -> Option<Node<'a>> {
+    for i in 0..node.child_count() {
+        if let Some(child) = node.child(i) {
+            if child.kind() == kind {
+                return Some(child);
+            }
+        }
+    }
+    None
+}
+
+/// Extract visibility from a node that may have a visibility_modifier child.
+fn extract_visibility(node: &Node, ctx: &AnalysisContext) -> Visibility {
+    if let Some(vis_node) = find_child_by_kind(node, "visibility_modifier") {
+        let vis_text = ctx.get_text(&vis_node);
+        if vis_text.contains("pub(crate)") || vis_text.contains("pub(super)") {
+            Visibility::Internal
+        } else if vis_text.starts_with("pub") {
+            Visibility::Public
+        } else {
+            Visibility::Private
+        }
+    } else {
+        Visibility::Private
+    }
+}
+
+/// Extract a type expression from a field_declaration node.
+/// The type is the last named child that is a type node (after the `:`).
+fn extract_field_type(field_node: &Node, ctx: &AnalysisContext) -> Option<TypeInfo> {
+    // In tree-sitter-rust, the type child in a field_declaration is accessed by field name "type"
+    if let Some(type_node) = field_node.child_by_field_name("type") {
+        let type_text = ctx.get_text(&type_node);
+        return Some(TypeInfo::simple(type_text));
+    }
+
+    // Fallback: find a type-like node after field_identifier
+    let mut found_name = false;
+    for i in 0..field_node.named_child_count() {
+        if let Some(child) = field_node.named_child(i) {
+            if child.kind() == "field_identifier" {
+                found_name = true;
+                continue;
+            }
+            if found_name {
+                let type_text = ctx.get_text(&child);
+                return Some(TypeInfo::simple(type_text));
+            }
+        }
+    }
+    None
 }
 
 fn analyze_impl(node: &Node, ctx: &mut AnalysisContext) {
@@ -272,9 +631,9 @@ fn analyze_impl(node: &Node, ctx: &mut AnalysisContext) {
         });
     }
 
-    // Resolve the implementing type's SymbolId
+    // Resolve the implementing type's SymbolId — check both structs and enums
     let type_symbol_id = ctx.result.symbols.iter()
-        .find(|s| s.name == type_name && s.kind == SymbolKind::Struct)
+        .find(|s| s.name == type_name && (s.kind == SymbolKind::Struct || s.kind == SymbolKind::Enum))
         .map(|s| s.id)
         .unwrap_or_else(SymbolId::new);
 
@@ -319,7 +678,43 @@ fn analyze_enum(node: &Node, ctx: &mut AnalysisContext) {
     };
     let name = ctx.get_text(&name_node);
     let exported = has_pub_modifier(node, ctx);
-    let _ = push_symbol(ctx, name, SymbolKind::Enum, node, &name_node, exported);
+    let enum_id = push_symbol(ctx, name.clone(), SymbolKind::Enum, node, &name_node, exported);
+
+    // Extract enum variants from enum_variant_list
+    for i in 0..node.named_child_count() {
+        if let Some(child) = node.named_child(i) {
+            if child.kind() == "enum_variant_list" {
+                extract_enum_variants(&child, ctx, enum_id, &name);
+            }
+        }
+    }
+}
+
+/// Extract individual variant declarations from an enum_variant_list.
+fn extract_enum_variants(list_node: &Node, ctx: &mut AnalysisContext, parent_id: SymbolId, parent_name: &str) {
+    for i in 0..list_node.named_child_count() {
+        if let Some(variant_node) = list_node.named_child(i) {
+            if variant_node.kind() != "enum_variant" {
+                continue;
+            }
+
+            // The variant name is an identifier child
+            let variant_name_node = match find_child_by_kind(&variant_node, "identifier") {
+                Some(n) => n,
+                None => continue,
+            };
+            let variant_name = ctx.get_text(&variant_name_node);
+
+            let location = make_location(&ctx.uri, node_to_range(&variant_node), node_to_range(&variant_name_node));
+            let builder = SymbolBuilder::new(variant_name.clone(), SymbolKind::EnumMember, location)
+                .parent(parent_id)
+                .exported(false)
+                .visibility(Visibility::Public) // enum variants inherit enum's visibility
+                .qualified_name(ctx.qualified_name(&format!("{}::{}", parent_name, variant_name)));
+
+            ctx.result.symbols.push(builder.build());
+        }
+    }
 }
 
 fn analyze_trait(node: &Node, ctx: &mut AnalysisContext) {
@@ -486,6 +881,324 @@ pub struct Wrapper<'a> {
         let wrapper = result.symbols.iter().find(|s| s.name == "Wrapper").expect("Wrapper struct");
         let ti = wrapper.type_info.as_ref().expect("should have type_info");
         assert!(!ti.type_params.is_empty(), "should have lifetime params");
+    }
+
+    #[test]
+    fn rust_use_parses_scoped_identifier() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = "use std::collections::HashMap;\n";
+        let result = adapter.analyze("file:///test.rs", src);
+        assert_eq!(result.imports.len(), 1);
+        let imp = &result.imports[0];
+        assert_eq!(imp.module_path, "std::collections::HashMap");
+        assert_eq!(imp.items.len(), 1);
+        assert_eq!(imp.items[0].name, "HashMap");
+        assert!(imp.is_external, "std should be external");
+        assert_eq!(imp.package_name.as_deref(), Some("std"));
+    }
+
+    #[test]
+    fn rust_use_parses_use_list() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = "use std::collections::{HashSet, BTreeMap};\n";
+        let result = adapter.analyze("file:///test.rs", src);
+        assert_eq!(result.imports.len(), 1);
+        let imp = &result.imports[0];
+        assert_eq!(imp.module_path, "std::collections");
+        assert_eq!(imp.items.len(), 2);
+        assert!(imp.items.iter().any(|i| i.name == "HashSet"));
+        assert!(imp.items.iter().any(|i| i.name == "BTreeMap"));
+        assert!(imp.is_external);
+    }
+
+    #[test]
+    fn rust_use_parses_alias() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = "use std::io::Result as IoResult;\n";
+        let result = adapter.analyze("file:///test.rs", src);
+        assert_eq!(result.imports.len(), 1);
+        let imp = &result.imports[0];
+        assert_eq!(imp.items.len(), 1);
+        assert_eq!(imp.items[0].name, "Result");
+        assert_eq!(imp.items[0].alias.as_deref(), Some("IoResult"));
+    }
+
+    #[test]
+    fn rust_use_parses_wildcard() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = "use std::fmt::*;\n";
+        let result = adapter.analyze("file:///test.rs", src);
+        assert_eq!(result.imports.len(), 1);
+        let imp = &result.imports[0];
+        assert!(imp.items.iter().any(|i| i.name == "*"), "should have wildcard import");
+        assert_eq!(imp.module_path, "std::fmt");
+    }
+
+    #[test]
+    fn rust_use_crate_path_not_external() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = "use crate::module::Item;\n";
+        let result = adapter.analyze("file:///test.rs", src);
+        assert_eq!(result.imports.len(), 1);
+        let imp = &result.imports[0];
+        assert!(!imp.is_external, "crate:: should not be external");
+        assert!(imp.package_name.is_none());
+        assert_eq!(imp.items[0].name, "Item");
+    }
+
+    #[test]
+    fn rust_use_super_self_not_external() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = "use super::other::Thing;\nuse self::inner::Stuff;\n";
+        let result = adapter.analyze("file:///test.rs", src);
+        assert_eq!(result.imports.len(), 2);
+        for imp in &result.imports {
+            assert!(!imp.is_external, "super:: and self:: should not be external");
+        }
+    }
+
+    #[test]
+    fn rust_use_external_crate() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = "use serde::{Serialize, Deserialize};\n";
+        let result = adapter.analyze("file:///test.rs", src);
+        assert_eq!(result.imports.len(), 1);
+        let imp = &result.imports[0];
+        assert!(imp.is_external);
+        assert_eq!(imp.package_name.as_deref(), Some("serde"));
+        assert_eq!(imp.items.len(), 2);
+        assert!(imp.items.iter().any(|i| i.name == "Serialize"));
+        assert!(imp.items.iter().any(|i| i.name == "Deserialize"));
+    }
+
+    #[test]
+    fn rust_struct_field_extraction() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = r#"
+pub struct User {
+    pub name: String,
+    pub(crate) age: u32,
+    email: Option<String>,
+}
+"#;
+        let result = adapter.analyze("file:///test.rs", src);
+
+        // Should have the struct itself
+        let user = result.symbols.iter().find(|s| s.name == "User" && s.kind == SymbolKind::Struct);
+        assert!(user.is_some(), "should have User struct");
+        let user_id = user.unwrap().id;
+
+        // Should have 3 fields
+        let fields: Vec<_> = result.symbols.iter()
+            .filter(|s| s.kind == SymbolKind::Field && s.parent == Some(user_id))
+            .collect();
+        assert_eq!(fields.len(), 3, "should have 3 fields, got: {:?}", fields.iter().map(|f| &f.name).collect::<Vec<_>>());
+
+        // Check field names
+        assert!(fields.iter().any(|f| f.name == "name"), "should have 'name' field");
+        assert!(fields.iter().any(|f| f.name == "age"), "should have 'age' field");
+        assert!(fields.iter().any(|f| f.name == "email"), "should have 'email' field");
+
+        // Check visibility
+        let name_field = fields.iter().find(|f| f.name == "name").unwrap();
+        assert_eq!(name_field.visibility, Visibility::Public);
+
+        let age_field = fields.iter().find(|f| f.name == "age").unwrap();
+        assert_eq!(age_field.visibility, Visibility::Internal, "pub(crate) should be Internal");
+
+        let email_field = fields.iter().find(|f| f.name == "email").unwrap();
+        assert_eq!(email_field.visibility, Visibility::Private);
+
+        // Check type info
+        let name_ti = name_field.type_info.as_ref().expect("name should have type_info");
+        assert_eq!(name_ti.type_expr, "String");
+
+        let age_ti = age_field.type_info.as_ref().expect("age should have type_info");
+        assert_eq!(age_ti.type_expr, "u32");
+
+        let email_ti = email_field.type_info.as_ref().expect("email should have type_info");
+        assert_eq!(email_ti.type_expr, "Option<String>");
+    }
+
+    #[test]
+    fn rust_enum_variant_extraction() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = r#"
+pub enum Color {
+    Red,
+    Green(u8),
+    Blue { intensity: f64 },
+}
+"#;
+        let result = adapter.analyze("file:///test.rs", src);
+
+        // Should have the enum itself
+        let color = result.symbols.iter().find(|s| s.name == "Color" && s.kind == SymbolKind::Enum);
+        assert!(color.is_some(), "should have Color enum");
+        let color_id = color.unwrap().id;
+
+        // Should have 3 variants
+        let variants: Vec<_> = result.symbols.iter()
+            .filter(|s| s.kind == SymbolKind::EnumMember && s.parent == Some(color_id))
+            .collect();
+        assert_eq!(variants.len(), 3, "should have 3 variants, got: {:?}", variants.iter().map(|v| &v.name).collect::<Vec<_>>());
+
+        assert!(variants.iter().any(|v| v.name == "Red"), "should have Red variant");
+        assert!(variants.iter().any(|v| v.name == "Green"), "should have Green variant");
+        assert!(variants.iter().any(|v| v.name == "Blue"), "should have Blue variant");
+    }
+
+    #[test]
+    fn rust_impl_links_methods_to_struct() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = r#"
+pub struct Point {
+    x: f64,
+    y: f64,
+}
+
+impl Point {
+    pub fn new(x: f64, y: f64) -> Self { Point { x, y } }
+    pub fn distance(&self) -> f64 { (self.x * self.x + self.y * self.y).sqrt() }
+}
+"#;
+        let result = adapter.analyze("file:///test.rs", src);
+
+        let point = result.symbols.iter().find(|s| s.name == "Point" && s.kind == SymbolKind::Struct)
+            .expect("should have Point struct");
+        let point_id = point.id;
+
+        // Methods should be parented to the struct
+        let new_method = result.symbols.iter().find(|s| s.name == "new" && s.kind == SymbolKind::Method)
+            .expect("should have 'new' method");
+        assert_eq!(new_method.parent, Some(point_id), "new() should be parented to Point");
+
+        let distance_method = result.symbols.iter().find(|s| s.name == "distance" && s.kind == SymbolKind::Method)
+            .expect("should have 'distance' method");
+        assert_eq!(distance_method.parent, Some(point_id), "distance() should be parented to Point");
+    }
+
+    #[test]
+    fn rust_impl_links_methods_to_enum() {
+        let adapter = RustAdapter::new().unwrap();
+        let src = r#"
+pub enum Direction {
+    North,
+    South,
+    East,
+    West,
+}
+
+impl Direction {
+    pub fn is_horizontal(&self) -> bool {
+        matches!(self, Direction::East | Direction::West)
+    }
+}
+"#;
+        let result = adapter.analyze("file:///test.rs", src);
+
+        let direction = result.symbols.iter().find(|s| s.name == "Direction" && s.kind == SymbolKind::Enum)
+            .expect("should have Direction enum");
+        let direction_id = direction.id;
+
+        // Variants should be parented to the enum
+        let variants: Vec<_> = result.symbols.iter()
+            .filter(|s| s.kind == SymbolKind::EnumMember && s.parent == Some(direction_id))
+            .collect();
+        assert_eq!(variants.len(), 4, "should have 4 variants");
+
+        // Method should be parented to the enum
+        let method = result.symbols.iter().find(|s| s.name == "is_horizontal" && s.kind == SymbolKind::Method)
+            .expect("should have 'is_horizontal' method");
+        assert_eq!(method.parent, Some(direction_id), "method should be parented to Direction enum");
+    }
+
+    #[test]
+    fn rust_resolve_import_crate_path() {
+        use std::fs;
+        let adapter = RustAdapter::new().unwrap();
+
+        // Create a temporary crate structure
+        let tmp = std::env::temp_dir().join("logos_test_resolve_crate");
+        let _ = fs::remove_dir_all(&tmp);
+        let src_dir = tmp.join("src");
+        let module_dir = src_dir.join("module");
+        fs::create_dir_all(&module_dir).unwrap();
+        fs::write(src_dir.join("lib.rs"), "mod module;").unwrap();
+        fs::write(src_dir.join("module.rs"), "pub struct Item;").unwrap();
+        fs::write(module_dir.join("mod.rs"), "pub mod sub;").unwrap();
+
+        let from_file = src_dir.join("main.rs");
+        fs::write(&from_file, "").unwrap();
+
+        // crate::module should resolve to src/module.rs
+        let resolved = adapter.resolve_import(&from_file, "crate::module");
+        assert!(resolved.is_some(), "crate::module should resolve");
+        assert!(resolved.unwrap().ends_with("module.rs"));
+
+        // crate::module::Item — "Item" is a symbol, should resolve to module.rs
+        let resolved = adapter.resolve_import(&from_file, "crate::module::Item");
+        assert!(resolved.is_some(), "crate::module::Item should resolve to module.rs");
+
+        // Clean up
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rust_resolve_import_super_path() {
+        use std::fs;
+        let adapter = RustAdapter::new().unwrap();
+
+        let tmp = std::env::temp_dir().join("logos_test_resolve_super");
+        let _ = fs::remove_dir_all(&tmp);
+        let src_dir = tmp.join("src");
+        let sub_dir = src_dir.join("sub");
+        fs::create_dir_all(&sub_dir).unwrap();
+        fs::write(src_dir.join("lib.rs"), "").unwrap();
+        fs::write(src_dir.join("sibling.rs"), "pub fn hello() {}").unwrap();
+
+        let from_file = sub_dir.join("child.rs");
+        fs::write(&from_file, "").unwrap();
+
+        // super::sibling should resolve to src/sibling.rs
+        let resolved = adapter.resolve_import(&from_file, "super::sibling");
+        assert!(resolved.is_some(), "super::sibling should resolve");
+        assert!(resolved.unwrap().ends_with("sibling.rs"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rust_resolve_import_self_path() {
+        use std::fs;
+        let adapter = RustAdapter::new().unwrap();
+
+        let tmp = std::env::temp_dir().join("logos_test_resolve_self");
+        let _ = fs::remove_dir_all(&tmp);
+        let src_dir = tmp.join("src");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::write(src_dir.join("lib.rs"), "").unwrap();
+        fs::write(src_dir.join("inner.rs"), "pub struct Stuff;").unwrap();
+
+        let from_file = src_dir.join("lib.rs");
+
+        // self::inner should resolve to src/inner.rs
+        let resolved = adapter.resolve_import(&from_file, "self::inner");
+        assert!(resolved.is_some(), "self::inner should resolve");
+        assert!(resolved.unwrap().ends_with("inner.rs"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rust_resolve_import_external_returns_none() {
+        let adapter = RustAdapter::new().unwrap();
+        let from_file = Path::new("/fake/src/lib.rs");
+
+        // External crate imports should return None
+        assert!(adapter.resolve_import(from_file, "serde::Serialize").is_none());
+        assert!(adapter.resolve_import(from_file, "tokio::runtime::Runtime").is_none());
+        assert!(adapter.resolve_import(from_file, "std::collections::HashMap").is_none());
     }
 }
 

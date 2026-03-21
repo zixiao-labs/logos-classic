@@ -60,7 +60,16 @@ const MANIFEST_MAPPINGS: ManifestMapping[] = [
     serverName: 'jdtls',
     command: 'jdtls',
   },
+  {
+    files: ['package.json'],
+    languageId: 'vue',
+    serverName: 'vue-language-server (Volar)',
+    command: 'vue-language-server',
+  },
 ]
+
+/** Alternative commands to check for Vue/Volar language server */
+const VUE_FALLBACK_COMMANDS = ['vue-language-server', 'volar-server']
 
 /**
  * 在 PATH 中查找命令
@@ -104,8 +113,22 @@ export function detectProjectLanguages(projectRoot: string): HybridDetectionResu
     )
     if (!hasManifest) continue
 
+    // Vue: only detect if project actually has .vue files (not just any npm project)
+    if (mapping.languageId === 'vue') {
+      if (!hasVueFiles(projectRoot)) continue
+    }
+
     seen.add(mapping.languageId)
-    const binaryPath = findCommandInPath(mapping.command)
+
+    // Try primary command, then fallbacks for Vue
+    let binaryPath = findCommandInPath(mapping.command)
+    if (!binaryPath && mapping.languageId === 'vue') {
+      for (const fallback of VUE_FALLBACK_COMMANDS) {
+        binaryPath = findCommandInPath(fallback)
+        if (binaryPath) break
+      }
+    }
+
     detectedLanguages.push({
       languageId: mapping.languageId,
       serverName: mapping.serverName,
@@ -130,4 +153,30 @@ export function detectInstalledServers(): DetectedLanguageServer[] {
       binaryPath,
     }
   })
+}
+
+/**
+ * Check if the project root (src/ or root) contains any .vue files (shallow scan)
+ */
+function hasVueFiles(projectRoot: string): boolean {
+  const dirsToCheck = [projectRoot, path.join(projectRoot, 'src')]
+  for (const dir of dirsToCheck) {
+    try {
+      const entries = fs.readdirSync(dir)
+      if (entries.some(e => e.endsWith('.vue'))) return true
+    } catch {
+      // Directory doesn't exist or isn't readable
+    }
+  }
+  return false
+}
+
+/**
+ * Check if Volar (Vue language server) is installed and available
+ */
+export function isVolarInstalled(): boolean {
+  return (
+    findCommandInPath('vue-language-server') !== null ||
+    VUE_FALLBACK_COMMANDS.some(cmd => findCommandInPath(cmd) !== null)
+  )
 }

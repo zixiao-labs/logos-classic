@@ -21,18 +21,23 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
 
     let uri = &parsed.text_document.uri;
 
-    // Internal diagnostics (currently empty)
+    // Internal diagnostics (currently empty — Phase 2 will wire semantic analysis)
     let internal = json!({
         "kind": "full",
         "items": []
     });
 
-    // Proxy to external LSP
+    // Determine language and check for external LSP coverage
     let language_id = state.get_document(uri).map(|d| d.language_id.clone());
+    let lang_str = language_id.as_deref().unwrap_or("");
+    let has_external = state.lsp_proxy.borrow().has_client(lang_str);
+    let policy = merge::get_diagnostic_policy(lang_str, has_external);
+
+    // Proxy to external LSP
     let external = language_id.and_then(|lang| {
         state.lsp_proxy.borrow_mut().request(&lang, "textDocument/diagnostic", params.clone())
     });
 
-    let merged = merge::merge_diagnostics(internal, external);
+    let merged = merge::merge_diagnostics(internal, external, &policy);
     Response::success(id, merged)
 }

@@ -20,6 +20,10 @@ pub struct ImportInfo {
     pub is_type_only: bool,
     /// Location of the import statement
     pub location: Range,
+    /// Whether this import references an external package (not a relative path)
+    pub is_external: bool,
+    /// Resolved package name for external imports
+    pub package_name: Option<String>,
 }
 
 /// A single imported item

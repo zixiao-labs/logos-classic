@@ -155,6 +155,13 @@ impl LspProxyManager {
         all
     }
 
+    /// Check if an external LSP client is running for the given language
+    pub fn has_client(&self, language_id: &str) -> bool {
+        self.clients
+            .get(language_id)
+            .is_some_and(|opt| opt.is_some())
+    }
+
     /// Get status of all known external LSP clients
     pub fn get_status(&self) -> Vec<(String, &'static str)> {
         let mut result = Vec::new();

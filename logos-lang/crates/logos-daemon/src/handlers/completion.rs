@@ -61,6 +61,24 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
         }));
     }
 
+    // Add symbols from dependency index (Smart mode)
+    if let Some(indexer) = state.get_indexer() {
+        if let Some(dep_index) = indexer.get_dependency_index() {
+            // Get word prefix at cursor for filtering
+            let prefix = get_word_prefix(doc, &parsed);
+            if !prefix.is_empty() {
+                for dep_sym in dep_index.find_by_prefix(&prefix) {
+                    completions.push(json!({
+                        "label": dep_sym.name,
+                        "kind": symbol_kind_to_completion_kind(dep_sym.kind),
+                        "detail": format!("{} ({})", dep_sym.package, format!("{:?}", dep_sym.kind)),
+                        "documentation": dep_sym.type_signature.as_deref().unwrap_or("")
+                    }));
+                }
+            }
+        }
+    }
+
     let internal = json!({
         "isIncomplete": false,
         "items": completions
@@ -90,5 +108,23 @@ fn symbol_kind_to_completion_kind(kind: SymbolKind) -> u32 {
         SymbolKind::Module => 9,      // Module
         SymbolKind::Property | SymbolKind::Field => 10, // Property
         _ => 1,                       // Text
+    }
+}
+
+/// Extract the word prefix at the cursor position for completion filtering
+fn get_word_prefix(doc: &logos_core::Document, params: &TextDocumentPositionParams) -> String {
+    let line = params.position.line as usize;
+    let col = params.position.character as usize;
+
+    if let Some(line_text) = doc.content().lines().nth(line) {
+        let before_cursor = &line_text[..col.min(line_text.len())];
+        // Walk backwards to find word start
+        let start = before_cursor
+            .rfind(|c: char| !c.is_alphanumeric() && c != '_')
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        before_cursor[start..].to_string()
+    } else {
+        String::new()
     }
 }

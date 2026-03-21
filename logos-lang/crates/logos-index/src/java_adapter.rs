@@ -167,6 +167,8 @@ fn analyze_import(node: &Node, ctx: &mut AnalysisContext) {
         }],
         is_type_only: true,
         location: node_to_range(node),
+        is_external: false,
+        package_name: None,
     });
 }
 
