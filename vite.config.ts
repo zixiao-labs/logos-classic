@@ -156,7 +156,7 @@ export default defineConfig({
             sourcemap: true,
           outDir: 'dist-electron',
           rollupOptions: {
-            external: ['electron', 'node-pty', 'ssh2', '@sentry/electron/main', 'thunderbringer']
+            external: ['electron', 'node-pty', 'ssh2', '@sentry/electron/main', 'thunderbringer', 'typescript']
           }
         }
       }
