@@ -2,6 +2,7 @@
 
 use crate::position::{Position, Range};
 use serde::{Deserialize, Serialize};
+use tree_sitter::InputEdit;
 
 /// A text document managed by the language service
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,6 +135,49 @@ impl Document {
         self.content = new_content;
         self.line_offsets = Self::compute_line_offsets(&self.content);
         self.version += 1;
+    }
+
+    /// Compute a tree-sitter InputEdit from an incremental change.
+    /// Call this BEFORE applying the change to get correct old byte offsets.
+    pub fn compute_input_edit(&self, range: Range, new_text: &str) -> Option<InputEdit> {
+        let start_byte = self.offset_at(range.start)?;
+        let old_end_byte = self.offset_at(range.end)?;
+        let new_end_byte = start_byte + new_text.len();
+
+        // Count newlines in new_text for new_end_point
+        let new_end_row;
+        let new_end_col;
+        let newlines: Vec<usize> = new_text
+            .bytes()
+            .enumerate()
+            .filter(|(_, b)| *b == b'\n')
+            .map(|(i, _)| i)
+            .collect();
+        if newlines.is_empty() {
+            new_end_row = range.start.line as usize;
+            new_end_col = range.start.column as usize + new_text.len();
+        } else {
+            new_end_row = range.start.line as usize + newlines.len();
+            new_end_col = new_text.len() - newlines.last().unwrap() - 1;
+        }
+
+        Some(InputEdit {
+            start_byte,
+            old_end_byte,
+            new_end_byte,
+            start_position: tree_sitter::Point {
+                row: range.start.line as usize,
+                column: range.start.column as usize,
+            },
+            old_end_position: tree_sitter::Point {
+                row: range.end.line as usize,
+                column: range.end.column as usize,
+            },
+            new_end_position: tree_sitter::Point {
+                row: new_end_row,
+                column: new_end_col,
+            },
+        })
     }
 
     /// Get text in a range

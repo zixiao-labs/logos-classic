@@ -204,6 +204,11 @@ impl Server {
                 handlers::lifecycle::set_root_path(&mut self.state, &request.params, id)
             }
 
+            // External LSP control (opt-in model)
+            "logos/setExternalLspEnabled" => {
+                self.handle_set_external_lsp_enabled(&request.params, id)
+            }
+
             // Unknown method
             _ => {
                 warn!("Method not found: {}", request.method);
@@ -219,6 +224,55 @@ impl Server {
     /// Check if the server should exit
     pub fn should_exit(&self) -> bool {
         self.should_exit
+    }
+
+    /// Handle logos/setExternalLspEnabled request
+    fn handle_set_external_lsp_enabled(
+        &self,
+        params: &Value,
+        id: Option<crate::protocol::RequestId>,
+    ) -> Response {
+        let language = params
+            .get("language")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let enabled = params
+            .get("enabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        if language.is_empty() {
+            return Response::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                "Missing 'language' parameter".to_string(),
+            );
+        }
+
+        self.state
+            .lsp_proxy
+            .borrow_mut()
+            .set_language_enabled(language, enabled);
+
+        // If enabling, try to spawn the client immediately
+        if enabled {
+            let _ = self.state.lsp_proxy.borrow_mut().ensure_client(language);
+        }
+
+        info!(
+            "External LSP for {} {}",
+            language,
+            if enabled { "enabled" } else { "disabled" }
+        );
+
+        Response::success(
+            id,
+            serde_json::json!({
+                "language": language,
+                "enabled": enabled,
+                "running": self.state.lsp_proxy.borrow().has_client(language),
+            }),
+        )
     }
 
     /// Collect diagnostics from external LSP proxies

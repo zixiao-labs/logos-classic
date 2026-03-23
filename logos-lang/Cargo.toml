@@ -6,6 +6,7 @@ members = [
     "crates/logos-semantic",
     "crates/logos-index",
     "crates/logos-refactor",
+    "crates/logos-psi",
     "crates/logos-daemon",
 ]
 
@@ -39,6 +40,7 @@ logos-parser = { path = "crates/logos-parser" }
 logos-semantic = { path = "crates/logos-semantic" }
 logos-index = { path = "crates/logos-index" }
 logos-refactor = { path = "crates/logos-refactor" }
+logos-psi = { path = "crates/logos-psi" }
 
 [profile.release]
 opt-level = "s"

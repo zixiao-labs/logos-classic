@@ -157,6 +157,10 @@ fn generate_declaration(name: &str, value: &str, language: LanguageId, indent: &
         LanguageId::C | LanguageId::Cpp => {
             format!("{}auto {} = {};\n", indent, name, value)
         }
+        LanguageId::Vue => {
+            // Vue uses TypeScript-style declarations
+            format!("{}const {} = {};\n", indent, name, value)
+        }
     }
 }
 

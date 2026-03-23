@@ -86,6 +86,8 @@ export class IntelligenceManager {
   private daemonInitialized = false
   private wasmInitialized = false
   private volarPromptShown = false
+  /** 已完成初始 pull 诊断的文件 URI，后续依赖 push 通知 */
+  private initialDiagnosticsPulled: Set<string> = new Set()
 
   /** 当前模式 */
   private currentMode: IntelligenceMode = 'smart'
@@ -431,8 +433,77 @@ export class IntelligenceManager {
 
       // 查询 daemon 获取真实进程状态（daemon 按需 spawn）
       await this.syncHybridStatusFromDaemon(store)
+
+      // Opt-in: 对检测到但未提示过的语言显示通知
+      for (const server of servers) {
+        this.promptExternalLspIfNeeded(server.languageId, server.serverName)
+      }
     } catch (error) {
       console.warn('[IntelligenceManager] Failed to detect hybrid LSP servers:', error)
+    }
+  }
+
+  /**
+   * 如果用户尚未对该语言做出选择，显示 opt-in 通知
+   */
+  private async promptExternalLspIfNeeded(languageId: string, serverName: string): Promise<void> {
+    try {
+      // 检查项目设置是否已有记录
+      const setting = await window.electronAPI.intelligence.getExternalLspSetting(languageId)
+      if (setting?.prompted) return // 已经提示过
+
+      // 显示 MDUI snackbar 提示用户
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const mdui = require('mdui')
+        mdui.snackbar({
+          message: `${serverName} detected for ${languageId}. Enable for enhanced language features?`,
+          action: 'Enable',
+          closeable: true,
+          autoCloseDelay: 10000,
+          onActionClick: async () => {
+            await this.handleExternalLspChoice(languageId, true)
+          },
+          onClose: async () => {
+            // 用户关闭但未点击 Enable → 记录为已提示但未启用
+            await this.handleExternalLspChoice(languageId, false)
+          },
+        })
+      } catch {
+        // MDUI 不可用
+        console.log(`[IntelligenceManager] External LSP "${serverName}" detected for ${languageId}. Enable via LSP Status Panel.`)
+      }
+    } catch {
+      // 忽略错误
+    }
+  }
+
+  /**
+   * 处理用户对外部 LSP 的选择
+   */
+  private async handleExternalLspChoice(languageId: string, enabled: boolean): Promise<void> {
+    try {
+      // 持久化用户选择
+      await window.electronAPI.intelligence.setExternalLspSetting(languageId, enabled, true)
+
+      const daemon = window.electronAPI?.daemon
+      if (enabled) {
+        await daemon?.enableExternalLsp?.(languageId)
+        console.log(`[IntelligenceManager] External LSP enabled for ${languageId}`)
+      } else {
+        await daemon?.disableExternalLsp?.(languageId)
+        console.log(`[IntelligenceManager] External LSP declined for ${languageId}`)
+      }
+
+      // 更新 store 状态
+      const { useIntelligenceStore } = await import('@/stores/intelligence')
+      const store = useIntelligenceStore()
+      store.updateHybridServerStatus(
+        languageId,
+        enabled ? 'running' : 'detected',
+      )
+    } catch (error) {
+      console.error('[IntelligenceManager] Failed to set external LSP choice:', error)
     }
   }
 
@@ -530,6 +601,16 @@ export class IntelligenceManager {
       // 仅处理 daemon 语言
       if (!this.isDaemonLanguage(filePath)) return
 
+      // Vue 文件：抑制非 Volar 来源的诊断（避免 tree-sitter 假阳性）
+      if (filePath.endsWith('.vue')) {
+        const hasOnlyDaemonSource = data.diagnostics.every(
+          d => !d.source || d.source === 'logos' || d.source === 'logos-daemon' || d.source === 'logos-parser'
+        )
+        if (hasOnlyDaemonSource && !this.isVolarRunning()) {
+          return // Volar 未运行，抑制 daemon 自身的 Vue 诊断
+        }
+      }
+
       // LSP publishDiagnostics 格式: severity 为数字 (1=Error, 2=Warning, 3=Info, 4=Hint)
       // range 为 0-based
       const converted = data.diagnostics.map(d => ({
@@ -543,7 +624,8 @@ export class IntelligenceManager {
         source: d.source || 'logos-daemon',
       }))
 
-      this.diagnosticsManager.setDiagnostics(model, converted)
+      // 使用 'daemon-push' 来源，不覆盖 pull 来源的诊断
+      this.diagnosticsManager.setDiagnosticsForSource(model, 'daemon-push', converted)
     })
   }
 
@@ -773,6 +855,14 @@ export class IntelligenceManager {
   closeFile(filePath: string): void {
     this.fileVersions.delete(filePath)
 
+    // 清理初始 pull 追踪
+    // 需要根据 filePath 找到对应的 URI 进行清理
+    const models = monaco.editor.getModels()
+    const model = models.find(m => m.uri.fsPath === filePath)
+    if (model) {
+      this.initialDiagnosticsPulled.delete(model.uri.toString())
+    }
+
     // WASM-exclusive languages: route to WASM service
     if (this.isWasmLanguage(filePath)) {
       if (this.wasmInitialized) {
@@ -803,6 +893,18 @@ export class IntelligenceManager {
     try {
       if (this.isDaemonLanguage(filePath)) {
         if (this.daemonInitialized) {
+          // Vue 文件：如果 Volar 未运行，不拉取诊断（避免假阳性）
+          if (filePath.endsWith('.vue') && !this.isVolarRunning()) {
+            return
+          }
+
+          // 只在首次打开时 pull 诊断，后续依赖 push 通知
+          const uri = model.uri.toString()
+          if (this.initialDiagnosticsPulled.has(uri)) {
+            return
+          }
+          this.initialDiagnosticsPulled.add(uri)
+
           const diagnostics = await daemonService.getDiagnostics(filePath)
           const converted = diagnostics.map(d => ({
             range: {
@@ -812,11 +914,11 @@ export class IntelligenceManager {
             message: d.message,
             severity: d.severity
           }))
-          this.diagnosticsManager.setDiagnostics(model, converted)
+          this.diagnosticsManager.setDiagnosticsForSource(model, 'daemon-pull', converted)
         }
       } else {
         const diagnostics = await window.electronAPI.intelligence.getDiagnostics(filePath)
-        this.diagnosticsManager.setDiagnostics(model, diagnostics)
+        this.diagnosticsManager.setDiagnosticsForSource(model, 'native', diagnostics)
       }
     } catch (error) {
       console.error('Failed to update diagnostics:', error)
@@ -943,6 +1045,25 @@ export class IntelligenceManager {
     }).catch(() => {
       // IPC not available — silently ignore
     })
+  }
+
+  /**
+   * 检查 Volar (Vue LSP) 是否正在运行
+   * 通过 intelligence store 中的 hybridServers 状态判断
+   */
+  private isVolarRunning(): boolean {
+    try {
+      // 避免循环依赖：动态获取 store
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { useIntelligenceStore } = require('@/stores/intelligence')
+      const store = useIntelligenceStore()
+      return store.hybridServers?.some(
+        (s: { languageId: string; status: string }) =>
+          s.languageId === 'vue' && s.status === 'running'
+      ) ?? false
+    } catch {
+      return false
+    }
   }
 
   /**

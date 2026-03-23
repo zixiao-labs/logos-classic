@@ -36,6 +36,9 @@ pub enum LanguageId {
     Java,
     JavaScript,
     TypeScript,
+    /// Vue SFC — uses TypeScript parser for <script> blocks,
+    /// but parse errors from <template>/<style> are suppressed
+    Vue,
 }
 
 impl LanguageId {
@@ -56,6 +59,7 @@ impl LanguageId {
             "jsx" => Some(Self::JavaScript),
             "ts" | "mts" | "cts" => Some(Self::TypeScript),
             "tsx" => Some(Self::TypeScript),
+            "vue" => Some(Self::Vue),
             _ => None,
         }
     }
@@ -70,6 +74,7 @@ impl LanguageId {
             Self::Java => "java",
             Self::JavaScript => "javascript",
             Self::TypeScript => "typescript",
+            Self::Vue => "vue",
         }
     }
 }
@@ -87,8 +92,7 @@ impl std::str::FromStr for LanguageId {
             "java" => Ok(Self::Java),
             "javascript" | "js" | "javascriptreact" => Ok(Self::JavaScript),
             "typescript" | "ts" | "typescriptreact" => Ok(Self::TypeScript),
-            // Vue uses TypeScript parser for the <script> block
-            "vue" => Ok(Self::TypeScript),
+            "vue" => Ok(Self::Vue),
             _ => Err(()),
         }
     }
@@ -119,7 +123,7 @@ impl LanguageParser {
             LanguageId::Cpp => tree_sitter_cpp::LANGUAGE.into(),
             LanguageId::Java => tree_sitter_java::LANGUAGE.into(),
             LanguageId::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
-            LanguageId::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            LanguageId::TypeScript | LanguageId::Vue => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         };
 
         self.parser
@@ -166,13 +170,29 @@ impl Default for LanguageParser {
     }
 }
 
-/// Extract diagnostics from parse errors in the tree
+/// Extract diagnostics from parse errors in the tree.
+/// For Vue files, returns empty vec since tree-sitter parses .vue as TypeScript
+/// which produces false positives for <template> and <style> blocks.
+/// Vue diagnostics should come from Volar (external LSP) instead.
 pub fn extract_parse_errors(tree: &Tree, source: &str) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     let mut cursor = tree.walk();
 
     extract_errors_recursive(&mut cursor, source, &mut diagnostics);
     diagnostics
+}
+
+/// Vue-aware variant: skips parse error extraction for Vue language
+pub fn extract_parse_errors_for_language(
+    tree: &Tree,
+    source: &str,
+    language: LanguageId,
+) -> Vec<Diagnostic> {
+    // Vue files: suppress tree-sitter parse errors (false positives from <template>/<style>)
+    if language == LanguageId::Vue {
+        return Vec::new();
+    }
+    extract_parse_errors(tree, source)
 }
 
 fn extract_errors_recursive(

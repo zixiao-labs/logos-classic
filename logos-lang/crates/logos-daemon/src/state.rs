@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use logos_core::Document;
 use logos_index::{IncrementalIndexer, IndexingProgressEvent, ProjectIndexer, SymbolIndex, TodoIndex};
+use logos_parser::LanguageParser;
+use tree_sitter::Tree;
 use crate::lsp_proxy::LspProxyManager;
 
 /// Intelligence mode
@@ -22,6 +24,10 @@ pub enum IntelligenceMode {
 pub struct State {
     /// Open documents by URI
     pub documents: HashMap<String, Document>,
+    /// Cached parse trees by URI (for incremental parsing)
+    pub cached_trees: HashMap<String, Tree>,
+    /// Shared parser instance
+    pub parser: RefCell<LanguageParser>,
     /// Symbol index (Basic mode)
     pub symbol_index: SymbolIndex,
     /// TODO index
@@ -46,6 +52,8 @@ impl State {
     pub fn new() -> Self {
         Self {
             documents: HashMap::new(),
+            cached_trees: HashMap::new(),
+            parser: RefCell::new(LanguageParser::new()),
             symbol_index: SymbolIndex::new(),
             todo_index: TodoIndex::new(),
             project_indexer: None,
@@ -122,6 +130,16 @@ impl State {
         // Index TODOs
         self.todo_index.index_document(&uri, &content);
 
+        // Parse and cache tree for incremental parsing
+        if let Ok(lang_id) = language_id.parse::<logos_parser::LanguageId>() {
+            let mut parser = self.parser.borrow_mut();
+            if parser.set_language(lang_id).is_ok() {
+                if let Ok(tree) = parser.parse(&content, None) {
+                    self.cached_trees.insert(uri.clone(), tree);
+                }
+            }
+        }
+
         // Re-index in Smart mode
         if let Some(ref indexer) = self.project_indexer {
             if let Some(path) = uri_to_path(&uri) {
@@ -142,6 +160,19 @@ impl State {
         }
         // Re-index TODOs
         self.todo_index.index_document(uri, &content);
+
+        // Incremental parse: use old tree for faster re-parsing
+        if let Some(lang_str) = &language_id {
+            if let Ok(lang_id) = lang_str.parse::<logos_parser::LanguageId>() {
+                let old_tree = self.cached_trees.remove(uri);
+                let mut parser = self.parser.borrow_mut();
+                if parser.set_language(lang_id).is_ok() {
+                    if let Ok(new_tree) = parser.parse(&content, old_tree.as_ref()) {
+                        self.cached_trees.insert(uri.to_string(), new_tree);
+                    }
+                }
+            }
+        }
 
         // Debounced incremental re-index in Smart mode
         if self.project_indexer.is_some() {
@@ -166,6 +197,7 @@ impl State {
         let language_id = self.documents.get(uri).map(|d| d.language_id.clone());
 
         self.documents.remove(uri);
+        self.cached_trees.remove(uri);
         self.symbol_index.remove_document(uri);
         self.todo_index.remove_document(uri);
 

@@ -21,10 +21,20 @@ export interface ProjectIntelligenceSettings {
   autoDowngrade?: boolean
 }
 
+/** 外部 LSP 每语言设置 */
+export interface ExternalLspSetting {
+  /** 是否启用 */
+  enabled: boolean
+  /** 是否已提示过用户 */
+  prompted: boolean
+}
+
 /** 项目设置 */
 export interface ProjectSettings {
   /** 智能模式设置 */
   intelligence?: ProjectIntelligenceSettings
+  /** 外部 LSP 每语言设置 */
+  externalLsp?: Record<string, ExternalLspSetting>
   /** 其他项目级别设置可以在这里扩展 */
 }
 
@@ -160,6 +170,44 @@ class ProjectSettingsService {
     } else {
       this.cache.clear()
     }
+  }
+
+  /**
+   * 获取指定语言的外部 LSP 设置
+   */
+  async getExternalLspSetting(
+    projectRoot: string,
+    languageId: string,
+  ): Promise<ExternalLspSetting | null> {
+    const settings = await this.loadSettings(projectRoot)
+    return settings.externalLsp?.[languageId] ?? null
+  }
+
+  /**
+   * 设置指定语言的外部 LSP 选项
+   */
+  async setExternalLspSetting(
+    projectRoot: string,
+    languageId: string,
+    setting: ExternalLspSetting,
+  ): Promise<void> {
+    const settings = await this.loadSettings(projectRoot)
+    if (!settings.externalLsp) {
+      settings.externalLsp = {}
+    }
+    settings.externalLsp[languageId] = setting
+    await this.saveSettings(projectRoot, settings)
+  }
+
+  /**
+   * 获取所有已禁用的外部 LSP 语言列表
+   */
+  async getDisabledExternalLspLanguages(projectRoot: string): Promise<string[]> {
+    const settings = await this.loadSettings(projectRoot)
+    if (!settings.externalLsp) return []
+    return Object.entries(settings.externalLsp)
+      .filter(([, setting]) => setting.prompted && !setting.enabled)
+      .map(([lang]) => lang)
   }
 }
 

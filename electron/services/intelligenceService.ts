@@ -1303,6 +1303,24 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
     }
   })
 
+  // 外部 LSP 设置查询
+  ipcMain.handle('intelligence:getExternalLspSetting', async (_, languageId: string) => {
+    const { projectSettingsService } = await import('./projectSettingsService')
+    const projectRoots = serviceManager.getProjectRoots()
+    const rootPath = projectRoots[0]
+    if (!rootPath) return null
+    return projectSettingsService.getExternalLspSetting(rootPath, languageId)
+  })
+
+  // 外部 LSP 设置保存
+  ipcMain.handle('intelligence:setExternalLspSetting', async (_, languageId: string, enabled: boolean, prompted: boolean) => {
+    const { projectSettingsService } = await import('./projectSettingsService')
+    const projectRoots = serviceManager.getProjectRoots()
+    const rootPath = projectRoots[0]
+    if (!rootPath) return
+    await projectSettingsService.setExternalLspSetting(rootPath, languageId, { enabled, prompted })
+  })
+
   // 分析项目
   ipcMain.handle('intelligence:analyzeProject', async () => {
     // 获取当前项目根目录

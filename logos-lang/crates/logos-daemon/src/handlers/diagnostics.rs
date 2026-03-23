@@ -21,17 +21,24 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
 
     let uri = &parsed.text_document.uri;
 
-    // Internal diagnostics (currently empty — Phase 2 will wire semantic analysis)
-    let internal = json!({
-        "kind": "full",
-        "items": []
-    });
-
     // Determine language and check for external LSP coverage
     let language_id = state.get_document(uri).map(|d| d.language_id.clone());
     let lang_str = language_id.as_deref().unwrap_or("");
     let has_external = state.lsp_proxy.borrow().has_client(lang_str);
     let policy = merge::get_diagnostic_policy(lang_str, has_external);
+
+    // Vue files without Volar: return empty diagnostics immediately
+    // Tree-sitter parses .vue as TypeScript, producing false positives for <template>/<style>
+    if lang_str == "vue" && !has_external {
+        log::debug!("Vue diagnostics suppressed (no Volar): {}", uri);
+        return Response::success(id, json!({ "kind": "full", "items": [] }));
+    }
+
+    // Internal diagnostics (currently empty — Phase 2 will wire semantic analysis)
+    let internal = json!({
+        "kind": "full",
+        "items": []
+    });
 
     // Proxy to external LSP
     let external = language_id.and_then(|lang| {

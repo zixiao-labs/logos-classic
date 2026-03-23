@@ -1,6 +1,7 @@
 //! LSP proxy manager — manages all external LSP client instances
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 
 use std::time::Duration;
 
@@ -14,6 +15,8 @@ use super::config;
 pub struct LspProxyManager {
     clients: HashMap<String, Option<LspClient>>,
     root_path: Option<String>,
+    /// Languages explicitly disabled by the user (opt-in model)
+    disabled_languages: HashSet<String>,
 }
 
 impl LspProxyManager {
@@ -21,6 +24,7 @@ impl LspProxyManager {
         Self {
             clients: HashMap::new(),
             root_path: None,
+            disabled_languages: HashSet::new(),
         }
     }
 
@@ -29,10 +33,41 @@ impl LspProxyManager {
         self.root_path = Some(path);
     }
 
+    /// Enable or disable external LSP for a specific language.
+    /// When disabled, `ensure_client` will not spawn and any running client is shut down.
+    pub fn set_language_enabled(&mut self, language_id: &str, enabled: bool) {
+        if enabled {
+            self.disabled_languages.remove(language_id);
+            info!("External LSP enabled for {}", language_id);
+        } else {
+            self.disabled_languages.insert(language_id.to_string());
+            // Shut down running client if any
+            if let Some(client_opt) = self.clients.get_mut(language_id) {
+                if let Some(client) = client_opt {
+                    info!("Shutting down external LSP for {} (disabled by user)", language_id);
+                    client.shutdown();
+                }
+                *client_opt = None;
+            }
+            info!("External LSP disabled for {}", language_id);
+        }
+    }
+
+    /// Check if external LSP is enabled for a language
+    pub fn is_language_enabled(&self, language_id: &str) -> bool {
+        !self.disabled_languages.contains(language_id)
+    }
+
     /// Ensure a client exists for the given language. Returns a mutable reference
     /// to the client if available. If spawn previously failed, returns None without retrying.
     /// If the child process has died, removes it and tries to respawn once.
+    /// If the language is disabled by the user, returns None.
     pub fn ensure_client(&mut self, language_id: &str) -> Option<&mut LspClient> {
+        // Check if language is disabled by user
+        if self.disabled_languages.contains(language_id) {
+            return None;
+        }
+
         let root = match &self.root_path {
             Some(p) => p.clone(),
             None => return None,

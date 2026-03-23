@@ -2059,6 +2059,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }> =>
       ipcRenderer.invoke('intelligence:getHybridStatus'),
 
+    getExternalLspSetting: (languageId: string): Promise<{ enabled: boolean; prompted: boolean } | null> =>
+      ipcRenderer.invoke('intelligence:getExternalLspSetting', languageId),
+
+    setExternalLspSetting: (languageId: string, enabled: boolean, prompted: boolean): Promise<void> =>
+      ipcRenderer.invoke('intelligence:setExternalLspSetting', languageId, enabled, prompted),
+
     onHybridStatusChange: (callback: (event: {
       languageId: string
       serverName: string
@@ -2719,6 +2725,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
     getExternalLspStatus: (): Promise<{ servers: Array<{ languageId: string; status: string }> }> =>
       ipcRenderer.invoke('daemon:getExternalLspStatus'),
+
+    enableExternalLsp: (languageId: string): Promise<{ language: string; enabled: boolean; running: boolean }> =>
+      ipcRenderer.invoke('daemon:enableExternalLsp', languageId),
+
+    disableExternalLsp: (languageId: string): Promise<{ language: string; enabled: boolean; running: boolean }> =>
+      ipcRenderer.invoke('daemon:disableExternalLsp', languageId),
 
     // 语义 tokens
     semanticTokens: (uri: string): Promise<unknown> =>
@@ -3557,6 +3569,8 @@ declare global {
             binaryPath: string | null
           }>
         }>
+        getExternalLspSetting: (languageId: string) => Promise<{ enabled: boolean; prompted: boolean } | null>
+        setExternalLspSetting: (languageId: string, enabled: boolean, prompted: boolean) => Promise<void>
         onHybridStatusChange: (callback: (event: {
           languageId: string
           serverName: string
@@ -3792,6 +3806,8 @@ declare global {
         getTodoStats: () => Promise<unknown>
         getUnusedSymbols: (uri: string) => Promise<unknown>
         getExternalLspStatus: () => Promise<{ servers: Array<{ languageId: string; status: string }> }>
+        enableExternalLsp: (languageId: string) => Promise<{ language: string; enabled: boolean; running: boolean }>
+        disableExternalLsp: (languageId: string) => Promise<{ language: string; enabled: boolean; running: boolean }>
 
         // 语义 tokens
         semanticTokens: (uri: string) => Promise<unknown>

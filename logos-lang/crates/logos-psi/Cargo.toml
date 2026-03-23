@@ -1,0 +1,13 @@
+[package]
+name = "logos-psi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "PSI (Program Structure Interface) layer for Logos language service — semantic tree on top of AST"
+
+[dependencies]
+logos-core.workspace = true
+logos-parser.workspace = true
+tree-sitter.workspace = true
+log = "0.4"
