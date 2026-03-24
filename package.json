@@ -54,13 +54,13 @@
     "pinia": "^2.1.7",
     "ssh2": "^1.17.0",
     "thunderbringer": "^1.2.0",
+    "typescript": "^5.9.3",
     "vscode-jsonrpc": "^8.2.1",
     "vscode-languageclient": "^9.0.1",
     "vscode-languageserver-protocol": "^3.17.5",
     "vue": "^3.4.21",
     "vue-i18n": "^11.2.8",
     "vue-router": "^4.3.0",
-    "typescript": "^5.4.3",
     "yu-acp": "^1.1.0"
   },
   "overrides": {
@@ -113,6 +113,13 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "node_modules/typescript/lib",
+        "to": "ts-lib",
+        "filter": ["lib*.d.ts"]
+      }
     ],
     "mac": {
       "category": "public.app-category.developer-tools",

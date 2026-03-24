@@ -365,11 +365,29 @@ class TypeScriptLanguageService {
 
   /**
    * 解析 TypeScript lib 文件目录路径
-   * 当 TypeScript 被 bundler 打包后，ts.getDefaultLibFilePath 会抛出错误，
-   * 因此需要通过 require.resolve 手动定位 node_modules 中的 lib 目录
+   *
+   * 解析优先级:
+   * 1. extraResources/ts-lib (生产环境，lib 文件在 asar 外部，可靠访问)
+   * 2. ts.getDefaultLibFilePath (开发环境，TypeScript 作为 node module 加载)
+   * 3. require.resolve fallback (开发环境备选)
    */
   private resolveDefaultLibPath(options: ts.CompilerOptions): string {
-    // 优先使用官方 API
+    const targetLib = options.lib?.length
+      ? options.lib[0]
+      : ts.getDefaultLibFileName(options)
+
+    // 1. 生产环境: 使用 extraResources 中的 lib 文件（asar 外部，可靠访问）
+    try {
+      const tsLibDir = path.join(process.resourcesPath, 'ts-lib')
+      const resolved = path.join(tsLibDir, targetLib)
+      if (fs.existsSync(resolved)) {
+        return resolved
+      }
+    } catch {
+      // 开发环境 process.resourcesPath 指向 Electron 默认目录，不包含 ts-lib
+    }
+
+    // 2. 开发环境: 使用官方 API
     try {
       const libPath = ts.getDefaultLibFilePath(options)
       if (fs.existsSync(libPath)) {
@@ -379,19 +397,14 @@ class TypeScriptLanguageService {
       // bundled 环境下会抛出 "only supported when consumed as a node module"
     }
 
-    // Fallback: 通过 require.resolve 定位 typescript 包的 lib 目录
+    // 3. Fallback: 通过 require.resolve 定位 typescript 包的 lib 目录
     try {
       const tsPath = require.resolve('typescript')
       const libDir = path.dirname(tsPath)
-      // 根据 target 选择默认 lib 文件
-      const targetLib = options.lib?.length
-        ? options.lib[0]
-        : ts.getDefaultLibFileName(options)
       const resolved = path.join(libDir, targetLib)
       if (fs.existsSync(resolved)) {
         return resolved
       }
-      // 最后兜底：使用 lib.d.ts
       return path.join(libDir, 'lib.d.ts')
     } catch {
       return 'lib.d.ts'
