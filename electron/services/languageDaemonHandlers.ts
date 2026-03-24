@@ -302,6 +302,36 @@ export function registerLanguageDaemonHandlers(getMainWindow: () => BrowserWindo
       return { servers: [] }
     }
   })
+
+  // ==================== 外部 LSP 控制 (opt-in) ====================
+
+  /** 启用外部 LSP */
+  ipcMain.handle('daemon:enableExternalLsp', async (_, languageId: string) => {
+    try {
+      const result = await daemon.sendRequest('logos/setExternalLspEnabled', {
+        language: languageId,
+        enabled: true,
+      })
+      return result
+    } catch (error) {
+      console.error('[daemon:enableExternalLsp] Error:', error)
+      return { language: languageId, enabled: false, running: false }
+    }
+  })
+
+  /** 禁用外部 LSP */
+  ipcMain.handle('daemon:disableExternalLsp', async (_, languageId: string) => {
+    try {
+      const result = await daemon.sendRequest('logos/setExternalLspEnabled', {
+        language: languageId,
+        enabled: false,
+      })
+      return result
+    } catch (error) {
+      console.error('[daemon:disableExternalLsp] Error:', error)
+      return { language: languageId, enabled: false, running: false }
+    }
+  })
 }
 
 /** 导出清理函数 */

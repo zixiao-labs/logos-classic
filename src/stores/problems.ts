@@ -67,7 +67,7 @@ export const useProblemsStore = defineStore('problems', {
         const markers = monaco.editor.getModelMarkers({ resource: model.uri })
         for (const marker of markers) {
           if (!marker.message) continue
-          const id = `${model.uri.toString()}:${marker.startLineNumber}:${marker.startColumn}:${marker.message}`
+          const id = `${model.uri.toString()}:${marker.startLineNumber}:${marker.startColumn}:${marker.source || ''}:${marker.message}`
           const code = typeof marker.code === 'object' && marker.code
             ? marker.code.value
             : marker.code

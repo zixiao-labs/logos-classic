@@ -363,8 +363,46 @@ class TypeScriptLanguageService {
     }
   }
 
+  /**
+   * 解析 TypeScript lib 文件目录路径
+   * 当 TypeScript 被 bundler 打包后，ts.getDefaultLibFilePath 会抛出错误，
+   * 因此需要通过 require.resolve 手动定位 node_modules 中的 lib 目录
+   */
+  private resolveDefaultLibPath(options: ts.CompilerOptions): string {
+    // 优先使用官方 API
+    try {
+      const libPath = ts.getDefaultLibFilePath(options)
+      if (fs.existsSync(libPath)) {
+        return libPath
+      }
+    } catch {
+      // bundled 环境下会抛出 "only supported when consumed as a node module"
+    }
+
+    // Fallback: 通过 require.resolve 定位 typescript 包的 lib 目录
+    try {
+      const tsPath = require.resolve('typescript')
+      const libDir = path.dirname(tsPath)
+      // 根据 target 选择默认 lib 文件
+      const targetLib = options.lib?.length
+        ? options.lib[0]
+        : ts.getDefaultLibFileName(options)
+      const resolved = path.join(libDir, targetLib)
+      if (fs.existsSync(resolved)) {
+        return resolved
+      }
+      // 最后兜底：使用 lib.d.ts
+      return path.join(libDir, 'lib.d.ts')
+    } catch {
+      return 'lib.d.ts'
+    }
+  }
+
   private createServiceHost(): ts.LanguageServiceHost {
-    return {
+    const resolvedLibPath = this.resolveDefaultLibPath(this.compilerOptions)
+    const libDir = path.dirname(resolvedLibPath)
+
+    const host: ts.LanguageServiceHost = {
       getScriptFileNames: () => Array.from(this.projectFiles),
       getScriptVersion: (fileName) => {
         const file = this.fileVersions.get(fileName)
@@ -389,7 +427,7 @@ class TypeScriptLanguageService {
       },
       getCurrentDirectory: () => this.projectRoot,
       getCompilationSettings: () => this.compilerOptions,
-      getDefaultLibFileName: (options) => ts.getDefaultLibFilePath(options),
+      getDefaultLibFileName: () => resolvedLibPath,
       fileExists: (fileName) => {
         if (this.fileVersions.has(fileName)) return true
         return ts.sys.fileExists(fileName)
@@ -403,6 +441,12 @@ class TypeScriptLanguageService {
       directoryExists: ts.sys.directoryExists,
       getDirectories: ts.sys.getDirectories,
     }
+
+    // getDefaultLibLocation 不在公共类型定义中，但 TS 编译器内部会使用
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(host as any).getDefaultLibLocation = () => libDir
+
+    return host
   }
 
   // ============ 文件同步 ============
@@ -1301,6 +1345,24 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
     return {
       installedServers,
     }
+  })
+
+  // 外部 LSP 设置查询
+  ipcMain.handle('intelligence:getExternalLspSetting', async (_, languageId: string) => {
+    const { projectSettingsService } = await import('./projectSettingsService')
+    const projectRoots = serviceManager.getProjectRoots()
+    const rootPath = projectRoots[0]
+    if (!rootPath) return null
+    return projectSettingsService.getExternalLspSetting(rootPath, languageId)
+  })
+
+  // 外部 LSP 设置保存
+  ipcMain.handle('intelligence:setExternalLspSetting', async (_, languageId: string, enabled: boolean, prompted: boolean) => {
+    const { projectSettingsService } = await import('./projectSettingsService')
+    const projectRoots = serviceManager.getProjectRoots()
+    const rootPath = projectRoots[0]
+    if (!rootPath) return
+    await projectSettingsService.setExternalLspSetting(rootPath, languageId, { enabled, prompted })
   })
 
   // 分析项目
