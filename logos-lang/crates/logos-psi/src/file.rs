@@ -1,17 +1,14 @@
 //! PsiFile — root of the PSI tree for a single file
 
-use logos_core::Range;
-use tree_sitter::Tree;
-
 use crate::element::{PsiNode, PsiElementId, PsiElementKind};
 use crate::scope::{ScopeTree, ScopeId, SymbolId};
 use crate::reference::PsiReferenceImpl;
 use crate::visitor::{PsiElementVisitor, VisitAction};
 
-/// The root PSI structure for a parsed file
+/// The root PSI structure for a parsed file.
+/// Built eagerly from a tree-sitter parse tree — all nodes, scopes, and
+/// references are resolved at construction time.
 pub struct PsiFile {
-    /// The tree-sitter parse tree (AST layer)
-    pub tree: Tree,
     /// Source text
     pub source: String,
     /// URI of the file
@@ -28,9 +25,8 @@ pub struct PsiFile {
 
 impl PsiFile {
     /// Create a new empty PsiFile
-    pub fn new(tree: Tree, source: String, uri: String, language_id: String) -> Self {
+    pub fn new(source: String, uri: String, language_id: String) -> Self {
         Self {
-            tree,
             source,
             uri,
             language_id,
@@ -147,23 +143,6 @@ impl PsiFile {
         }
     }
 
-    // ==================== Incremental updates ====================
-
-    /// Get the text range that changed between old and new tree.
-    /// Uses tree-sitter's `changed_ranges` for precise change detection.
-    pub fn changed_ranges(&self, old_tree: &Tree) -> Vec<Range> {
-        self.tree
-            .changed_ranges(old_tree)
-            .map(|r| {
-                Range::from_coords(
-                    r.start_point.row as u32,
-                    r.start_point.column as u32,
-                    r.end_point.row as u32,
-                    r.end_point.column as u32,
-                )
-            })
-            .collect()
-    }
 }
 
 impl std::fmt::Debug for PsiFile {
