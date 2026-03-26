@@ -155,6 +155,111 @@ fn severity_to_lsp(severity: logos_core::DiagnosticSeverity) -> u32 {
     }
 }
 
+/// Publish diagnostics for a document as a textDocument/publishDiagnostics notification.
+/// Called after didOpen/didChange to proactively push PSI diagnostics to the editor.
+pub fn publish_diagnostics_notification(
+    state: &State,
+    uri: &str,
+    send_notification: &mut dyn FnMut(&str),
+) {
+    let language_id = state.get_document(uri).map(|d| d.language_id.clone());
+    let lang_str = language_id.as_deref().unwrap_or("");
+    let has_external = state.lsp_proxy.borrow().has_client(lang_str);
+
+    // Vue files without Volar: skip (tree-sitter false positives)
+    if lang_str == "vue" && !has_external {
+        return;
+    }
+
+    let mut items: Vec<Value> = Vec::new();
+
+    // PSI inspections
+    if let Some(psi_file) = state.get_psi_file(uri) {
+        let unused_inspection = logos_psi::inspection::UnusedVariableInspection;
+        for result in logos_psi::inspection::PsiInspection::inspect(&unused_inspection, psi_file) {
+            items.push(inspection_to_diagnostic(&result, "logos-psi"));
+        }
+
+        if state.is_smart_mode() {
+            let unresolved_inspection = logos_psi::inspection::UnresolvedReferenceInspection;
+            for result in logos_psi::inspection::PsiInspection::inspect(&unresolved_inspection, psi_file) {
+                let should_suppress = match lang_str {
+                    "python" => is_python_suppressed(&result.message),
+                    "rust" => is_rust_suppressed(&result.message),
+                    _ => false,
+                };
+                if !should_suppress {
+                    items.push(inspection_to_diagnostic(&result, "logos-psi"));
+                }
+            }
+        }
+    }
+
+    // Semantic duplicate detection
+    if let Some(doc) = state.get_document(uri) {
+        let symbols = state.symbol_index.get_document_symbols(uri);
+        let core_symbols: Vec<logos_core::Symbol> = symbols.iter().map(|s| {
+            logos_core::Symbol {
+                name: s.name.clone(),
+                kind: s.kind,
+                range: s.range,
+                selection_range: s.selection_range,
+                detail: s.container.clone(),
+                children: Vec::new(),
+            }
+        }).collect();
+
+        let lang_id = lang_str
+            .parse::<logos_parser::LanguageId>()
+            .unwrap_or(logos_parser::LanguageId::JavaScript);
+
+        let analyzer = logos_semantic::SemanticAnalyzer::new(lang_id);
+        let info = analyzer.analyze(&core_symbols, doc.content());
+        for diag in &info.diagnostics {
+            items.push(json!({
+                "range": {
+                    "start": {
+                        "line": diag.range.start.line,
+                        "character": diag.range.start.column
+                    },
+                    "end": {
+                        "line": diag.range.end.line,
+                        "character": diag.range.end.column
+                    }
+                },
+                "severity": severity_to_lsp(diag.severity),
+                "source": diag.source.as_deref().unwrap_or("logos-semantic"),
+                "message": diag.message,
+                "code": diag.code.as_deref().unwrap_or("")
+            }));
+        }
+    }
+
+    // Emit notification
+    let notification = json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+            "uri": uri,
+            "diagnostics": items
+        }
+    });
+    let json_str = serde_json::to_string(&notification).unwrap();
+    send_notification(&json_str);
+}
+
+/// Publish diagnostics for all currently open documents.
+/// Called after indexing completes to refresh diagnostics with indexed data.
+pub fn publish_all_open_diagnostics(
+    state: &State,
+    send_notification: &mut dyn FnMut(&str),
+) {
+    let uris: Vec<String> = state.documents.keys().cloned().collect();
+    for uri in &uris {
+        publish_diagnostics_notification(state, uri, send_notification);
+    }
+}
+
 /// Check if an unresolved reference diagnostic should be suppressed for Python.
 /// Extracts the symbol name from the message "Cannot resolve symbol 'name'"
 fn is_python_suppressed(message: &str) -> bool {

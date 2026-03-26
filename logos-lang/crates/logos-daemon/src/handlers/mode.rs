@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::protocol::{RequestId, Response, SetModeParams};
 use crate::state::State;
+use super::diagnostics;
 
 /// Handle logos/setMode
 pub fn handle_set_mode(
@@ -61,6 +62,8 @@ pub fn handle_set_mode(
             match state.enable_smart_mode(&mut notify) {
                 Ok(()) => {
                     log::info!("Switched to Smart mode");
+                    // Publish diagnostics for all open documents now that indexing is complete
+                    diagnostics::publish_all_open_diagnostics(state, send_notification);
                     Response::success(id, json!({ "mode": "smart" }))
                 }
                 Err(e) => {

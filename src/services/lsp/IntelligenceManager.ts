@@ -898,10 +898,11 @@ export class IntelligenceManager {
             return
           }
 
-          // 只在首次打开时 pull 诊断，后续依赖 push 通知
+          // Daemon 现在主动推送诊断 (didOpen/didChange 后自动 publish)
+          // 仍在首次打开时 pull 一次以确保立即显示诊断（push 可能稍有延迟）
           const uri = model.uri.toString()
           if (this.initialDiagnosticsPulled.has(uri)) {
-            return
+            return // 后续依赖 push 通知更新
           }
           this.initialDiagnosticsPulled.add(uri)
 

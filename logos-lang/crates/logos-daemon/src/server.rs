@@ -98,10 +98,29 @@ impl Server {
             // Document synchronization
             "textDocument/didOpen" => {
                 handlers::document::did_open(&mut self.state, &request.params);
+                // Proactively publish PSI diagnostics for the opened document
+                if let Some(uri) = request.params.get("textDocument")
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|u| u.as_str())
+                {
+                    handlers::diagnostics::publish_diagnostics_notification(
+                        &self.state, uri, send_notification,
+                    );
+                }
                 Response::null_result(id)
             }
             "textDocument/didChange" => {
                 handlers::document::did_change(&mut self.state, &request.params);
+                // Proactively publish PSI diagnostics after content change
+                // PSI is already rebuilt in state.update_document(), so diagnostics are fresh
+                if let Some(uri) = request.params.get("textDocument")
+                    .and_then(|td| td.get("uri"))
+                    .and_then(|u| u.as_str())
+                {
+                    handlers::diagnostics::publish_diagnostics_notification(
+                        &self.state, uri, send_notification,
+                    );
+                }
                 Response::null_result(id)
             }
             "textDocument/didClose" => {
