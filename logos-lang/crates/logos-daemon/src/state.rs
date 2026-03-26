@@ -7,6 +7,7 @@ use std::sync::Arc;
 use logos_core::Document;
 use logos_index::{IncrementalIndexer, IndexingProgressEvent, ProjectIndexer, SymbolIndex, TodoIndex};
 use logos_parser::LanguageParser;
+use logos_psi::PsiFile;
 use tree_sitter::Tree;
 use crate::lsp_proxy::LspProxyManager;
 
@@ -32,6 +33,8 @@ pub struct State {
     pub symbol_index: SymbolIndex,
     /// TODO index
     pub todo_index: TodoIndex,
+    /// PSI files — eagerly built semantic trees for open documents
+    pub psi_files: HashMap<String, PsiFile>,
     /// Project indexer (Smart mode)
     pub project_indexer: Option<Arc<ProjectIndexer>>,
     /// Current intelligence mode
@@ -56,6 +59,7 @@ impl State {
             parser: RefCell::new(LanguageParser::new()),
             symbol_index: SymbolIndex::new(),
             todo_index: TodoIndex::new(),
+            psi_files: HashMap::new(),
             project_indexer: None,
             mode: IntelligenceMode::Basic,
             initialized: false,
@@ -130,11 +134,17 @@ impl State {
         // Index TODOs
         self.todo_index.index_document(&uri, &content);
 
-        // Parse and cache tree for incremental parsing
+        // Parse and cache tree for incremental parsing + PSI construction
         if let Ok(lang_id) = language_id.parse::<logos_parser::LanguageId>() {
             let mut parser = self.parser.borrow_mut();
             if parser.set_language(lang_id).is_ok() {
                 if let Ok(tree) = parser.parse(&content, None) {
+                    // Build PSI eagerly from the parsed tree
+                    let psi_file = logos_psi::builder::build_psi_file(
+                        &tree, content.clone(), uri.clone(), language_id.clone(),
+                    );
+                    self.psi_files.insert(uri.clone(), psi_file);
+
                     self.cached_trees.insert(uri.clone(), tree);
                 }
             }
@@ -161,13 +171,19 @@ impl State {
         // Re-index TODOs
         self.todo_index.index_document(uri, &content);
 
-        // Incremental parse: use old tree for faster re-parsing
+        // Incremental parse: use old tree for faster re-parsing + rebuild PSI
         if let Some(lang_str) = &language_id {
             if let Ok(lang_id) = lang_str.parse::<logos_parser::LanguageId>() {
                 let old_tree = self.cached_trees.remove(uri);
                 let mut parser = self.parser.borrow_mut();
                 if parser.set_language(lang_id).is_ok() {
                     if let Ok(new_tree) = parser.parse(&content, old_tree.as_ref()) {
+                        // Rebuild PSI from updated tree
+                        let psi_file = logos_psi::builder::build_psi_file(
+                            &new_tree, content.clone(), uri.to_string(), lang_str.clone(),
+                        );
+                        self.psi_files.insert(uri.to_string(), psi_file);
+
                         self.cached_trees.insert(uri.to_string(), new_tree);
                     }
                 }
@@ -198,6 +214,7 @@ impl State {
 
         self.documents.remove(uri);
         self.cached_trees.remove(uri);
+        self.psi_files.remove(uri);
         self.symbol_index.remove_document(uri);
         self.todo_index.remove_document(uri);
 
@@ -231,6 +248,11 @@ impl State {
     /// Get a document by URI
     pub fn get_document(&self, uri: &str) -> Option<&Document> {
         self.documents.get(uri)
+    }
+
+    /// Get the PSI file for a document
+    pub fn get_psi_file(&self, uri: &str) -> Option<&PsiFile> {
+        self.psi_files.get(uri)
     }
 }
 

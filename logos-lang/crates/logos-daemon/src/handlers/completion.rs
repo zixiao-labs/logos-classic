@@ -1,4 +1,4 @@
-//! Completion handler
+//! Completion handler — scope-aware, context-sensitive completion
 
 use serde_json::{json, Value};
 use logos_core::SymbolKind;
@@ -21,6 +21,8 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
     };
 
     let uri = &parsed.text_document.uri;
+    let line = parsed.position.line;
+    let col = parsed.position.character;
 
     let doc = match state.get_document(uri) {
         Some(d) => d,
@@ -29,9 +31,117 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
         }
     };
 
+    let prefix = get_word_prefix(doc, &parsed);
     let mut completions = Vec::new();
+    let mut seen_names = std::collections::HashSet::new();
 
-    // Add keyword completions based on language
+    // 1. PSI scope-aware completions (highest priority — local/visible symbols)
+    if let Some(psi_file) = state.get_psi_file(uri) {
+        let visible = psi_file.visible_symbols_at(line, col);
+        for (name, symbol_id) in &visible {
+            if !prefix.is_empty() && !name.starts_with(&prefix) {
+                continue;
+            }
+            if !seen_names.insert(name.clone()) {
+                continue;
+            }
+
+            let mut item = json!({
+                "label": name,
+                "sortText": format!("0_{}", name), // Highest priority
+            });
+
+            // Enrich with PSI element info
+            if let Some(element) = psi_file.get_element(*symbol_id) {
+                item["kind"] = json!(psi_kind_to_completion_kind(element.kind));
+                item["detail"] = json!(format!("{:?}", element.kind).to_lowercase());
+                if let Some(ref type_info) = element.type_info {
+                    item["documentation"] = json!(type_info);
+                }
+            }
+
+            completions.push(item);
+        }
+    }
+
+    // 2. Smart mode: symbols from the project index (medium priority)
+    if let Some(indexer) = state.get_indexer() {
+        let index = indexer.get_index();
+        let file_symbols = index.symbols.get_file_symbols(uri);
+        for sym in &file_symbols {
+            if !prefix.is_empty() && !sym.name.starts_with(&prefix) {
+                continue;
+            }
+            if !seen_names.insert(sym.name.clone()) {
+                continue;
+            }
+
+            let mut item = json!({
+                "label": sym.name,
+                "kind": symbol_kind_to_completion_kind(sym.kind),
+                "detail": format!("{:?}", sym.kind),
+                "sortText": format!("1_{}", sym.name), // Medium priority
+            });
+
+            // Enrich with type info
+            if let Some(ref ti) = sym.type_info {
+                if !ti.type_expr.is_empty() {
+                    item["detail"] = json!(format!("{}: {}", format!("{:?}", sym.kind), ti.type_expr));
+                }
+                if !ti.param_types.is_empty() || ti.return_type.is_some() {
+                    let params: Vec<String> = ti.param_types.iter()
+                        .map(|p| p.type_expr.clone())
+                        .collect();
+                    let ret = ti.return_type.as_ref()
+                        .map(|r| r.type_expr.as_str())
+                        .unwrap_or("void");
+                    item["documentation"] = json!(format!("fn({}) -> {}", params.join(", "), ret));
+                }
+            }
+
+            if let Some(ref doc) = sym.documentation {
+                item["documentation"] = json!(doc);
+            }
+
+            completions.push(item);
+        }
+
+        // Dependency symbols
+        if let Some(dep_index) = indexer.get_dependency_index() {
+            if !prefix.is_empty() {
+                for dep_sym in dep_index.find_by_prefix(&prefix) {
+                    if !seen_names.insert(dep_sym.name.clone()) {
+                        continue;
+                    }
+                    completions.push(json!({
+                        "label": dep_sym.name,
+                        "kind": symbol_kind_to_completion_kind(dep_sym.kind),
+                        "detail": format!("{} ({:?})", dep_sym.package, dep_sym.kind),
+                        "documentation": dep_sym.type_signature.as_deref().unwrap_or(""),
+                        "sortText": format!("3_{}", dep_sym.name), // Lower priority
+                    }));
+                }
+            }
+        }
+    } else {
+        // Basic mode fallback: document symbols from flat index
+        for symbol in state.symbol_index.get_document_symbols(uri) {
+            if !prefix.is_empty() && !symbol.name.starts_with(&prefix) {
+                continue;
+            }
+            if !seen_names.insert(symbol.name.clone()) {
+                continue;
+            }
+            completions.push(json!({
+                "label": symbol.name,
+                "kind": symbol_kind_to_completion_kind(symbol.kind),
+                "detail": format!("{:?}", symbol.kind),
+                "sortText": format!("1_{}", symbol.name),
+            }));
+        }
+    }
+
+    // 3. Keyword completions (lowest priority)
     let keywords = match doc.language_id.as_str() {
         "python" => logos_parser::python::get_keywords(),
         "go" => logos_parser::go::get_keywords(),
@@ -45,37 +155,16 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
     };
 
     for kw in keywords {
-        completions.push(json!({
-            "label": kw,
-            "kind": 14, // Keyword
-            "detail": "keyword"
-        }));
-    }
-
-    // Add symbols from index
-    for symbol in state.symbol_index.get_document_symbols(uri) {
-        completions.push(json!({
-            "label": symbol.name,
-            "kind": symbol_kind_to_completion_kind(symbol.kind),
-            "detail": format!("{:?}", symbol.kind)
-        }));
-    }
-
-    // Add symbols from dependency index (Smart mode)
-    if let Some(indexer) = state.get_indexer() {
-        if let Some(dep_index) = indexer.get_dependency_index() {
-            // Get word prefix at cursor for filtering
-            let prefix = get_word_prefix(doc, &parsed);
-            if !prefix.is_empty() {
-                for dep_sym in dep_index.find_by_prefix(&prefix) {
-                    completions.push(json!({
-                        "label": dep_sym.name,
-                        "kind": symbol_kind_to_completion_kind(dep_sym.kind),
-                        "detail": format!("{} ({})", dep_sym.package, format!("{:?}", dep_sym.kind)),
-                        "documentation": dep_sym.type_signature.as_deref().unwrap_or("")
-                    }));
-                }
-            }
+        if !prefix.is_empty() && !kw.starts_with(&prefix) {
+            continue;
+        }
+        if seen_names.insert(kw.to_string()) {
+            completions.push(json!({
+                "label": kw,
+                "kind": 14, // Keyword
+                "detail": "keyword",
+                "sortText": format!("9_{}", kw), // Lowest priority
+            }));
         }
     }
 
@@ -108,6 +197,24 @@ fn symbol_kind_to_completion_kind(kind: SymbolKind) -> u32 {
         SymbolKind::Module => 9,      // Module
         SymbolKind::Property | SymbolKind::Field => 10, // Property
         _ => 1,                       // Text
+    }
+}
+
+/// Map PSI element kind to LSP completion item kind
+fn psi_kind_to_completion_kind(kind: logos_psi::element::PsiElementKind) -> u32 {
+    use logos_psi::element::PsiElementKind;
+    match kind {
+        PsiElementKind::Function => 3,   // Function
+        PsiElementKind::Method => 2,     // Method
+        PsiElementKind::Class => 7,      // Class
+        PsiElementKind::Struct => 22,    // Struct
+        PsiElementKind::Interface => 8,  // Interface
+        PsiElementKind::Enum => 13,      // Enum
+        PsiElementKind::Variable => 6,   // Variable
+        PsiElementKind::Parameter => 6,  // Variable
+        PsiElementKind::Field => 5,      // Field
+        PsiElementKind::Import => 9,     // Module
+        _ => 1,                          // Text
     }
 }
 

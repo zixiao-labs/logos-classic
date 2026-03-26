@@ -1,4 +1,4 @@
-//! Hover handler
+//! Hover handler — enhanced with PSI type info and Smart mode symbols
 
 use serde_json::{json, Value};
 use logos_core::Position;
@@ -21,13 +21,22 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
     };
 
     let uri = &parsed.text_document.uri;
-    let position = Position::new(parsed.position.line, parsed.position.character);
+    let line = parsed.position.line;
+    let col = parsed.position.character;
+    let position = Position::new(line, col);
 
-    let internal = if let Some(symbol) = state.symbol_index.find_at_position(uri, position) {
+    // Try PSI-based hover first (scope-aware, richer info)
+    let internal = if let Some(hover) = try_psi_hover(state, uri, line, col) {
+        hover
+    } else if let Some(hover) = try_smart_hover(state, uri, line, col) {
+        // Smart mode: try SmartSymbol with type info, docs, qualified name
+        hover
+    } else if let Some(symbol) = state.symbol_index.find_at_position(uri, position) {
+        // Fallback: basic symbol index hover
         json!({
             "contents": {
                 "kind": "markdown",
-                "value": format!("**{}** ({})", symbol.name, format!("{:?}", symbol.kind))
+                "value": format!("**{}** ({:?})", symbol.name, symbol.kind)
             },
             "range": {
                 "start": {
@@ -54,6 +63,161 @@ pub fn handle(state: &State, params: &Value, id: Option<RequestId>) -> Response 
 
     let merged = merge::merge_hover(internal, external);
     Response::success(id, merged)
+}
+
+/// PSI-based hover: resolve through scope tree and show declaration info
+fn try_psi_hover(state: &State, uri: &str, line: u32, col: u32) -> Option<Value> {
+    let psi_file = state.get_psi_file(uri)?;
+
+    // Find the element at cursor
+    let element = psi_file.element_at_offset(line, col)?;
+
+    // If it's a reference, resolve to the definition
+    let target_id = if element.kind == logos_psi::element::PsiElementKind::Reference {
+        psi_file.resolve_at_offset(line, col)?
+    } else {
+        element.id
+    };
+
+    let target = psi_file.get_element(target_id)?;
+    let name = target.name.as_deref()?;
+
+    let mut hover_parts: Vec<String> = Vec::new();
+
+    // Build kind label
+    let kind_label = format!("{:?}", target.kind);
+    hover_parts.push(format!("**{}** *{}*", name, kind_label.to_lowercase()));
+
+    // Include type info if available
+    if let Some(ref type_info) = target.type_info {
+        hover_parts.push(format!("\n```\n{}\n```", type_info));
+    }
+
+    // Check Smart mode for richer info
+    if let Some(indexer) = state.get_indexer() {
+        let index = indexer.get_index();
+        // Search by name and URI to find the matching SmartSymbol
+        let smart_symbols = index.symbols.find_by_name(name);
+        for sym in &smart_symbols {
+            if sym.location.uri == uri {
+                    // Qualified name
+                    if sym.qualified_name != name {
+                        hover_parts.push(format!("\n\n*{}*", sym.qualified_name));
+                    }
+                    // Visibility
+                    hover_parts.push(format!("\n\nVisibility: `{:?}`", sym.visibility));
+                    // Type expression
+                    if let Some(ref ti) = sym.type_info {
+                        if !ti.type_expr.is_empty() {
+                            hover_parts.push(format!("\n\nType: `{}`", ti.type_expr));
+                        }
+                        // Function signature
+                        if !ti.param_types.is_empty() || ti.return_type.is_some() {
+                            let params: Vec<String> = ti.param_types.iter()
+                                .map(|p| p.type_expr.clone())
+                                .collect();
+                            let ret = ti.return_type.as_ref()
+                                .map(|r| r.type_expr.as_str())
+                                .unwrap_or("void");
+                            hover_parts.push(format!("\n\n```\nfn({}) -> {}\n```", params.join(", "), ret));
+                        }
+                    }
+                    // Documentation
+                    if let Some(ref doc) = sym.documentation {
+                        hover_parts.push(format!("\n\n---\n{}", doc));
+                    }
+                    break;
+                }
+            }
+        }
+
+    if hover_parts.is_empty() {
+        return None;
+    }
+
+    Some(json!({
+        "contents": {
+            "kind": "markdown",
+            "value": hover_parts.join("")
+        },
+        "range": {
+            "start": {
+                "line": element.range.start.line,
+                "character": element.range.start.column
+            },
+            "end": {
+                "line": element.range.end.line,
+                "character": element.range.end.column
+            }
+        }
+    }))
+}
+
+/// Smart mode hover: look up SmartSymbol by position for richer info
+fn try_smart_hover(state: &State, uri: &str, line: u32, col: u32) -> Option<Value> {
+    let indexer = state.get_indexer()?;
+    let index = indexer.get_index();
+
+    // Get all symbols in this file and find one at this position
+    let file_symbols = index.symbols.get_file_symbols(uri);
+    if file_symbols.is_empty() {
+        return None;
+    }
+    let position = Position::new(line, col);
+
+    for sym in &file_symbols {
+        let sr = &sym.location.selection_range;
+        if position.line >= sr.start.line && position.line <= sr.end.line
+            && (position.line != sr.start.line || position.column >= sr.start.column)
+            && (position.line != sr.end.line || position.column <= sr.end.column)
+        {
+            let mut hover_text = format!("**{}** *{:?}*", sym.name, sym.kind);
+
+            if sym.qualified_name != sym.name {
+                hover_text.push_str(&format!("\n\n*{}*", sym.qualified_name));
+            }
+
+            hover_text.push_str(&format!("\n\nVisibility: `{:?}`", sym.visibility));
+
+            if let Some(ref ti) = sym.type_info {
+                if !ti.type_expr.is_empty() {
+                    hover_text.push_str(&format!("\n\nType: `{}`", ti.type_expr));
+                }
+                if !ti.param_types.is_empty() || ti.return_type.is_some() {
+                    let params: Vec<String> = ti.param_types.iter()
+                        .map(|p| p.type_expr.clone())
+                        .collect();
+                    let ret = ti.return_type.as_ref()
+                        .map(|r| r.type_expr.as_str())
+                        .unwrap_or("void");
+                    hover_text.push_str(&format!("\n\n```\nfn({}) -> {}\n```", params.join(", "), ret));
+                }
+            }
+
+            if let Some(ref doc) = sym.documentation {
+                hover_text.push_str(&format!("\n\n---\n{}", doc));
+            }
+
+            return Some(json!({
+                "contents": {
+                    "kind": "markdown",
+                    "value": hover_text
+                },
+                "range": {
+                    "start": {
+                        "line": sr.start.line,
+                        "character": sr.start.column
+                    },
+                    "end": {
+                        "line": sr.end.line,
+                        "character": sr.end.column
+                    }
+                }
+            }));
+        }
+    }
+
+    None
 }
 
 /// Try to provide hover info from the dependency index

@@ -18,6 +18,8 @@ pub struct Scope {
     pub range: Range,
     /// Symbols declared in this scope (name → symbol ID)
     pub symbols: HashMap<String, SymbolId>,
+    /// Imported symbols (name → source URI)
+    pub imports: HashMap<String, String>,
     /// Parent scope (None for file-level scope)
     pub parent: Option<ScopeId>,
     /// Child scopes
@@ -30,6 +32,7 @@ impl Scope {
             id,
             range,
             symbols: HashMap::new(),
+            imports: HashMap::new(),
             parent,
             children: Vec::new(),
         }
@@ -40,9 +43,19 @@ impl Scope {
         self.symbols.insert(name, symbol_id);
     }
 
+    /// Register an imported name in this scope (for cross-file resolution)
+    pub fn declare_import(&mut self, name: String, source_uri: String) {
+        self.imports.insert(name, source_uri);
+    }
+
     /// Look up a symbol by name in this scope only (not parent scopes)
     pub fn lookup_local(&self, name: &str) -> Option<SymbolId> {
         self.symbols.get(name).copied()
+    }
+
+    /// Check if a name is an import in this scope
+    pub fn is_import(&self, name: &str) -> bool {
+        self.imports.contains_key(name)
     }
 }
 

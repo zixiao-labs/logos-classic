@@ -1,14 +1,15 @@
-//! PSI Builder — constructs PSI tree from tree-sitter AST
+//! PSI Builder — eagerly constructs the full PSI tree from a tree-sitter AST.
 //!
-//! The builder walks the tree-sitter parse tree and creates PSI nodes.
-//! It uses lazy construction: top-level structure is built immediately,
-//! but children can be deferred until accessed.
+//! The builder walks the entire tree-sitter parse tree and creates all PSI
+//! nodes, scopes, and reference links at construction time. This ensures
+//! all intelligence features are immediately available after a file is parsed.
 
 use logos_core::Range;
 use tree_sitter::{Node, Tree};
 
 use crate::element::{PsiNode, PsiElementId, PsiElementKind};
 use crate::file::PsiFile;
+use crate::reference::PsiReferenceImpl;
 use crate::scope::ScopeTree;
 
 /// Map tree-sitter node kind to PSI element kind
@@ -85,28 +86,50 @@ fn extract_name<'a>(node: &Node<'a>, source: &'a str) -> Option<String> {
             }
         });
 
-    name_node.map(|n| {
+    if let Some(n) = name_node {
         let start = n.start_byte();
         let end = n.end_byte();
-        source[start..end].to_string()
-    })
+        return Some(source[start..end].to_string());
+    }
+
+    // For identifier/reference nodes, the node text itself is the name
+    if matches!(node.kind(), "identifier" | "property_identifier" | "type_identifier") {
+        let start = node.start_byte();
+        let end = node.end_byte();
+        return Some(source[start..end].to_string());
+    }
+
+    None
 }
 
-/// Build a PsiFile from a tree-sitter Tree
+/// Build a PsiFile eagerly from a tree-sitter Tree (borrowed).
+///
+/// All PSI nodes, scopes, and references are constructed immediately.
+/// The Tree is only borrowed during construction — the resulting PsiFile
+/// is self-contained and does not retain a reference to the Tree.
 pub fn build_psi_file(
-    tree: Tree,
+    tree: &Tree,
     source: String,
     uri: String,
     language_id: String,
 ) -> PsiFile {
-    let mut file = PsiFile::new(tree, source.clone(), uri, language_id);
+    let mut file = PsiFile::new(source.clone(), uri, language_id);
 
     // Walk the tree and create PSI nodes
-    let root_node = file.tree.root_node();
+    let root_node = tree.root_node();
     build_recursive(&root_node, &source, &mut file.elements, None);
 
     // Build scope tree from PSI nodes
     build_scope_tree(&file.elements, &mut file.scope_tree);
+
+    // Also register function/method/class names in scope (they are declarations too)
+    register_declarations(&file.elements, &mut file.scope_tree);
+
+    // Register imported names in the file-level scope so they can be resolved
+    register_imports(&file.elements, &source, &mut file.scope_tree);
+
+    // Resolve all references through the scope tree
+    resolve_references(&file.elements, &file.scope_tree, &mut file.references);
 
     file
 }
@@ -140,7 +163,6 @@ fn build_recursive(
 
     for i in 0..child_count {
         if let Some(child) = ts_node.child(i) {
-            // Skip unnamed nodes for a cleaner PSI tree (but keep them accessible via AST)
             let child_id = build_recursive(&child, source, elements, Some(id));
             child_ids.push(child_id);
         }
@@ -156,10 +178,10 @@ fn build_recursive(
 
 /// Build scope tree from PSI elements
 fn build_scope_tree(elements: &[PsiNode], scope_tree: &mut ScopeTree) {
-    // File-level scope
     if elements.is_empty() {
         return;
     }
+    // File-level scope
     let file_range = elements[0].range;
     let file_scope = scope_tree.create_scope(file_range, None);
 
@@ -193,5 +215,137 @@ fn build_scope_tree(elements: &[PsiNode], scope_tree: &mut ScopeTree) {
             }
             _ => {}
         }
+    }
+}
+
+/// Register function, method, class, struct, enum, and interface names as
+/// declarations in their enclosing scope so they can be resolved by reference.
+fn register_declarations(elements: &[PsiNode], scope_tree: &mut ScopeTree) {
+    if scope_tree.scopes.is_empty() {
+        return;
+    }
+
+    for element in elements {
+        match element.kind {
+            PsiElementKind::Function
+            | PsiElementKind::Method
+            | PsiElementKind::Class
+            | PsiElementKind::Struct
+            | PsiElementKind::Interface
+            | PsiElementKind::Enum => {
+                if let Some(name) = &element.name {
+                    // Register in the parent scope (the scope that contains this declaration)
+                    // For a function, this is the scope it's declared in, not the scope it creates
+                    let parent_scope = if let Some(parent_id) = element.parent {
+                        if let Some(parent_el) = elements.get(parent_id) {
+                            scope_tree.scope_at(
+                                parent_el.range.start.line,
+                                parent_el.range.start.column,
+                            )
+                        } else {
+                            None
+                        }
+                    } else {
+                        Some(0) // file scope
+                    };
+
+                    if let Some(scope_id) = parent_scope {
+                        if let Some(scope) = scope_tree.get_mut(scope_id) {
+                            scope.declare(name.clone(), element.id);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Register imported names in the file-level scope.
+/// This allows references to imported names to be "soft-resolved" (not flagged as errors).
+fn register_imports(elements: &[PsiNode], _source: &str, scope_tree: &mut ScopeTree) {
+    if scope_tree.scopes.is_empty() {
+        return;
+    }
+
+    for element in elements {
+        if element.kind != PsiElementKind::Import {
+            continue;
+        }
+
+        // Extract the imported names from the import statement's children
+        // Look for Reference-kind children that represent imported identifiers
+        for &child_id in &element.children {
+            if let Some(child) = elements.get(child_id) {
+                if child.kind == PsiElementKind::Reference {
+                    if let Some(name) = &child.name {
+                        // Register as a synthetic declaration in the file-level scope (scope 0)
+                        if let Some(scope) = scope_tree.get_mut(0) {
+                            // Only register if not already declared
+                            if scope.lookup_local(name).is_none() {
+                                scope.declare(name.clone(), child.id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Also handle imports where the import name is in the element's own name
+        // e.g., `use_declaration` with name = module path
+        if let Some(name) = &element.name {
+            // Extract the last segment of the import path
+            let import_name = name.rsplit("::").next()
+                .or_else(|| name.rsplit('.').next())
+                .or_else(|| name.rsplit('/').next())
+                .unwrap_or(name);
+
+            if !import_name.is_empty() && import_name != "*" {
+                if let Some(scope) = scope_tree.get_mut(0) {
+                    if scope.lookup_local(import_name).is_none() {
+                        // Use the import element's own ID as the symbol
+                        scope.declare(import_name.to_string(), element.id);
+                        // Also mark as an import for cross-file resolution
+                        scope.declare_import(import_name.to_string(), String::new());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Resolve all Reference-kind elements through the scope tree and populate
+/// the PsiFile's references list.
+fn resolve_references(
+    elements: &[PsiNode],
+    scope_tree: &ScopeTree,
+    references: &mut Vec<PsiReferenceImpl>,
+) {
+    for element in elements {
+        if element.kind != PsiElementKind::Reference {
+            continue;
+        }
+        let name = match &element.name {
+            Some(n) => n,
+            None => continue,
+        };
+
+        let scope_id = scope_tree.scope_at(
+            element.range.start.line,
+            element.range.start.column,
+        );
+
+        let mut reference = PsiReferenceImpl::new(element.id, name.clone());
+
+        if let Some(scope) = scope_id {
+            reference.resolved_to = scope_tree.resolve(name, scope);
+        }
+
+        // If unresolved, mark as soft — may be a cross-file reference (Phase 3)
+        if reference.resolved_to.is_none() {
+            reference.soft = true;
+        }
+
+        references.push(reference);
     }
 }

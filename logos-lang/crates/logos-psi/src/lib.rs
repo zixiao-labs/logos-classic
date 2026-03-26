@@ -19,6 +19,8 @@ pub mod visitor;
 pub mod builder;
 pub mod inspection;
 pub mod reference;
+pub mod python;
+pub mod rust_lang;
 
 pub use element::{PsiElement, PsiNode, PsiElementKind};
 pub use file::PsiFile;

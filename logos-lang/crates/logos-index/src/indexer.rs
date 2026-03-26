@@ -14,7 +14,7 @@ use crate::go_adapter::GoAdapter;
 use crate::java_adapter::JavaAdapter;
 use crate::python_adapter::PythonAdapter;
 use crate::rust_adapter::RustAdapter;
-use crate::symbol_table::{CallSite, CallType, ProjectIndex};
+use crate::symbol_table::{CallSite, CallType, ProjectIndex, SmartSymbol, SymbolId};
 use crate::typescript_adapter::TypeScriptAdapter;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -105,17 +105,16 @@ impl ProjectIndexer {
 
         // Add call sites to call graph
         for call in &result.calls {
-            // For now, we create placeholder symbol IDs
-            // In a full implementation, we'd resolve the callee to an actual symbol
             if let Some(caller_scope) = result.symbols.iter().find(|s| {
                 s.location.range.start.line <= call.location.start.line
                     && s.location.range.end.line >= call.location.end.line
             }) {
-                // We'd need to resolve call.callee_name to a SymbolId
-                // For now, this is a placeholder showing the structure
+                // Try to resolve callee by name — first in same file, then project-wide
+                let callee_id = self.resolve_callee(&call.callee_name, &call.qualified_name, &result.symbols);
+
                 let call_site = CallSite {
                     caller: caller_scope.id,
-                    callee: caller_scope.id, // Placeholder - should be resolved
+                    callee: callee_id.unwrap_or(caller_scope.id),
                     location: crate::symbol_table::SymbolLocation {
                         uri: uri.clone(),
                         range: call.location,
@@ -312,6 +311,43 @@ impl ProjectIndexer {
     pub fn is_dependency_symbol(&self, name: &str) -> bool {
         let guard = self.dep_index.lock().unwrap_or_else(|e| e.into_inner());
         guard.as_ref().is_some_and(|idx| idx.contains(name))
+    }
+
+    /// Resolve a callee name to a SymbolId.
+    /// Checks: same-file symbols first, then project-wide by name/qualified name.
+    fn resolve_callee(
+        &self,
+        callee_name: &str,
+        qualified_name: &Option<String>,
+        file_symbols: &[SmartSymbol],
+    ) -> Option<SymbolId> {
+        // 1. Same-file: find by name among the symbols in this file
+        if let Some(sym) = file_symbols.iter().find(|s| s.name == callee_name) {
+            return Some(sym.id);
+        }
+
+        // 2. By qualified name (project-wide)
+        if let Some(ref qn) = qualified_name {
+            if let Some(sym) = self.index.symbols.find_by_qualified_name(qn) {
+                return Some(sym.id);
+            }
+        }
+
+        // 3. By name (project-wide) — pick the first exported match
+        let candidates = self.index.symbols.find_by_name(callee_name);
+        if let Some(sym) = candidates.iter().find(|s| s.exported) {
+            return Some(sym.id);
+        }
+        // If no exported match, take first candidate
+        candidates.first().map(|s| s.id)
+    }
+
+    /// Post-indexing pass: placeholder for future deferred call resolution.
+    /// Currently, call resolution happens inline in index_file().
+    pub fn resolve_calls_post_index(&self) {
+        // Call resolution is now done during index_file() via resolve_callee().
+        // A future improvement could store unresolved callee names and re-resolve
+        // them here after all files are indexed (for forward references).
     }
 }
 
