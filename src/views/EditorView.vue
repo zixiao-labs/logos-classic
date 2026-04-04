@@ -185,8 +185,6 @@ const activeTab = computed(() => editorStore.activeTab)
 // ============ 断点组合式函数 ============
 const {
   toggleBreakpointAtLine,
-  updateBreakpointDecorations,
-  updateCurrentLineDecoration,
   clearInlineValues,
   registerBreakpointContextMenuActions,
   disposeBreakpointWidget,
