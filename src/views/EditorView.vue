@@ -9,7 +9,7 @@ import { useRouter } from 'vue-router'
 import * as monaco from 'monaco-editor'
 import { useEditorStore } from '@/stores/editor'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
-import { useDebugStore, type BreakpointInfo } from '@/stores/debug'
+import { useDebugStore } from '@/stores/debug'
 import { useIntelligenceStore } from '@/stores/intelligence'
 import { useBlameStore } from '@/stores/blame'
 import { useFileHistoryStore } from '@/stores/fileHistory'
@@ -19,8 +19,7 @@ import { initializeMonacoLanguages } from '@/services/monaco/languageConfig'
 import { registerExtensionProviders } from '@/services/extensions/extensionProviders'
 import { InlineBlameProvider, injectBlameStyles, BlameHoverCard, FileHistoryPanel } from '@/components/GitLens'
 import { registerDebugHoverProvider, disposeDebugHoverProvider } from '@/services/debug/debugHoverProvider'
-import { BreakpointInlineWidget, type BreakpointEditMode } from '@/services/debug/BreakpointInlineWidget'
-import { computeInlineValues } from '@/services/debug/inlineValuesProvider'
+import { useBreakpoints } from '@/composables/useBreakpoints'
 import { ExtractVariableDialog, ExtractMethodDialog, RenameDialog, RefactorPreviewPanel } from '@/components/Refactor'
 
 // 初始化自定义语言支持（Vue, JSX, TSX）
@@ -111,12 +110,6 @@ function notifySelectionChange(model: monaco.editor.ITextModel | null, selection
   })
 }
 
-// 断点装饰器 ID 映射
-const breakpointDecorations = new Map<string, string[]>() // filePath -> decoration IDs
-const currentLineDecoration = ref<string[]>([]) // 当前执行行装饰器
-const inlineValueDecorations = ref<string[]>([]) // 内联调试值装饰器
-let activeBreakpointWidget: BreakpointInlineWidget | null = null
-
 // Inline Blame Provider
 let blameProvider: InlineBlameProvider | null = null
 
@@ -188,6 +181,16 @@ function handlePreviewApply(edit: RefactorWorkspaceEdit) {
 
 // 当前活动标签页
 const activeTab = computed(() => editorStore.activeTab)
+
+// ============ 断点组合式函数 ============
+const {
+  toggleBreakpointAtLine,
+  updateBreakpointDecorations,
+  updateCurrentLineDecoration,
+  clearInlineValues,
+  registerBreakpointContextMenuActions,
+  disposeBreakpointWidget,
+} = useBreakpoints(() => editor, models, activeTab, debugStore)
 
 // 创建或获取文件的 model
 function getOrCreateModel(path: string, content: string, language: string): monaco.editor.ITextModel {
@@ -738,10 +741,7 @@ function registerGitLensContextMenuActions(editorInstance: monaco.editor.IStanda
 // 监听活动标签页变化
 watch(() => editorStore.activeTabId, (newId) => {
   // Dispose inline breakpoint widget when switching tabs
-  if (activeBreakpointWidget) {
-    activeBreakpointWidget.dispose()
-    activeBreakpointWidget = null
-  }
+  disposeBreakpointWidget()
 
   // Clear inline debug values when switching tabs
   clearInlineValues()
@@ -826,368 +826,6 @@ watch(() => fileExplorerStore.rootPath, async (newPath, oldPath) => {
   }
 })
 
-// ============ 断点相关功能 ============
-
-// 切换断点
-async function toggleBreakpointAtLine(filePath: string, line: number) {
-  await debugStore.toggleBreakpointAtLine(filePath, line)
-  updateBreakpointDecorations(filePath)
-}
-
-// 更新断点装饰器
-function updateBreakpointDecorations(filePath: string) {
-  if (!editor) return
-
-  const model = models.get(filePath)
-  if (!model || model !== editor.getModel()) return
-
-  const breakpoints = debugStore.getBreakpointsForFile(filePath)
-
-  const decorations: monaco.editor.IModelDeltaDecoration[] = breakpoints.map(bp => ({
-    range: new monaco.Range(bp.line, 1, bp.line, 1),
-    options: {
-      isWholeLine: false,
-      glyphMarginClassName: getBreakpointGlyphClass(bp),
-      glyphMarginHoverMessage: { value: getBreakpointHoverMessage(bp) },
-      stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
-    }
-  }))
-
-  const oldDecorations = breakpointDecorations.get(filePath) || []
-  const newDecorations = editor.deltaDecorations(oldDecorations, decorations)
-  breakpointDecorations.set(filePath, newDecorations)
-}
-
-// 获取断点装饰器类名
-function getBreakpointGlyphClass(bp: BreakpointInfo): string {
-  if (!bp.enabled) return 'breakpoint-disabled'
-  if (!bp.verified) return 'breakpoint-unverified'
-  if (bp.condition) return 'breakpoint-conditional'
-  if (bp.logMessage) return 'breakpoint-logpoint'
-  return 'breakpoint'
-}
-
-// 获取断点悬停提示
-function getBreakpointHoverMessage(bp: BreakpointInfo): string {
-  let msg = `断点: 行 ${bp.line}`
-  if (bp.condition) msg += `\n条件: ${bp.condition}`
-  if (bp.hitCondition) msg += `\n命中条件: ${bp.hitCondition}`
-  if (bp.logMessage) msg += `\n日志: ${bp.logMessage}`
-  if (!bp.enabled) msg += '\n(已禁用)'
-  if (!bp.verified) msg += '\n(未验证)'
-  return msg
-}
-
-// 更新当前执行行
-function updateCurrentLineDecoration(filePath: string, line: number | null) {
-  if (!editor) return
-
-  const model = models.get(filePath)
-  if (!model || model !== editor.getModel()) return
-
-  if (line === null) {
-    // 清除执行行标记
-    currentLineDecoration.value = editor.deltaDecorations(currentLineDecoration.value, [])
-  } else {
-    // 显示执行行标记
-    currentLineDecoration.value = editor.deltaDecorations(currentLineDecoration.value, [{
-      range: new monaco.Range(line, 1, line, 1),
-      options: {
-        isWholeLine: true,
-        className: 'current-line-highlight',
-        glyphMarginClassName: 'current-line-glyph'
-      }
-    }])
-
-    // 滚动到当前行
-    editor.revealLineInCenter(line)
-  }
-}
-
-// 监听断点变化
-watch(() => debugStore.allBreakpoints, () => {
-  if (activeTab.value) {
-    updateBreakpointDecorations(activeTab.value.path)
-  }
-}, { deep: true })
-
-// 监听当前帧变化，更新执行行高亮
-watch(() => debugStore.currentFrame, (frame) => {
-  if (frame?.source?.path && activeTab.value?.path === frame.source.path) {
-    updateCurrentLineDecoration(frame.source.path, frame.line)
-  } else if (activeTab.value) {
-    updateCurrentLineDecoration(activeTab.value.path, null)
-  }
-})
-
-// 监听调试状态变化
-watch(() => debugStore.isPaused, (isPaused) => {
-  if (!isPaused && activeTab.value) {
-    updateCurrentLineDecoration(activeTab.value.path, null)
-    // Clear inline values when continuing
-    clearInlineValues()
-  }
-})
-
-// ============ 内联调试值 ============
-
-/** 更新内联调试值装饰器 */
-async function updateInlineValues() {
-  if (!editor || !debugStore.isPaused || !debugStore.currentFrameId) {
-    clearInlineValues()
-    return
-  }
-
-  // Load scopes and variables for current frame
-  await debugStore.loadScopes(debugStore.currentFrameId)
-  for (const scope of debugStore.scopes) {
-    if (!scope.expensive) {
-      await debugStore.loadVariables(scope.variablesReference)
-    }
-  }
-
-  const decorations = computeInlineValues(editor, debugStore.scopes, debugStore.variables)
-  inlineValueDecorations.value = editor.deltaDecorations(
-    inlineValueDecorations.value,
-    decorations as monaco.editor.IModelDeltaDecoration[]
-  )
-}
-
-/** 清除内联调试值 */
-function clearInlineValues() {
-  if (editor) {
-    inlineValueDecorations.value = editor.deltaDecorations(inlineValueDecorations.value, [])
-  }
-}
-
-// 监听当前帧变化，更新内联调试值
-watch(() => debugStore.currentFrameId, (frameId) => {
-  if (frameId && debugStore.isPaused) {
-    updateInlineValues()
-  } else {
-    clearInlineValues()
-  }
-})
-
-// ============ 条件断点内联编辑器 ============
-
-function showBreakpointInlineEditor(
-  editorInstance: monaco.editor.IStandaloneCodeEditor,
-  line: number,
-  mode: BreakpointEditMode,
-  initialValue?: string
-) {
-  // Dispose existing widget
-  if (activeBreakpointWidget) {
-    activeBreakpointWidget.dispose()
-    activeBreakpointWidget = null
-  }
-
-  const filePath = activeTab.value?.path
-  if (!filePath) return
-
-  activeBreakpointWidget = new BreakpointInlineWidget({
-    editor: editorInstance,
-    lineNumber: line,
-    mode,
-    initialValue,
-    onAccept: async (acceptedMode: BreakpointEditMode, value: string) => {
-      activeBreakpointWidget = null
-      if (!value.trim()) return
-
-      const existingBps = debugStore.getBreakpointsForFile(filePath)
-      const existingBp = existingBps.find(bp => bp.line === line)
-
-      const options: { condition?: string; hitCondition?: string; logMessage?: string } = {}
-      if (acceptedMode === 'expression') {
-        options.condition = value
-      } else if (acceptedMode === 'hitCount') {
-        options.hitCondition = value
-      } else if (acceptedMode === 'logMessage') {
-        options.logMessage = value
-      }
-
-      const api = window.electronAPI?.debug
-      if (!api) return
-
-      if (existingBp) {
-        // Edit existing breakpoint
-        const result = await api.editBreakpoint(existingBp.id, options)
-        if (result.success && result.data) {
-          debugStore.updateBreakpoint(result.data)
-        }
-      } else {
-        // Create new breakpoint with options
-        const result = await api.setBreakpoint(filePath, line, options)
-        if (result.success && result.data) {
-          debugStore.addBreakpoint(result.data)
-        }
-      }
-      updateBreakpointDecorations(filePath)
-    },
-    onCancel: () => {
-      activeBreakpointWidget = null
-    }
-  })
-
-  activeBreakpointWidget.show()
-}
-
-/** Step-in 目标选择器 — 使用 Monaco QuickInput */
-function showStepInTargetsPicker(
-  editorInstance: monaco.editor.IStandaloneCodeEditor,
-  targets: Array<{ id: number; label: string; line?: number; column?: number }>
-) {
-  const quickInput = editorInstance.getContribution('editor.controller.quickInput') as any
-  if (!quickInput) {
-    // Fallback: just step into the first target
-    debugStore.stepIntoTarget(targets[0].id)
-    return
-  }
-
-  // Use Monaco's built-in quick pick API via action
-  const items = targets.map(t => ({
-    label: t.label,
-    detail: t.line ? `行 ${t.line}` : undefined,
-    targetId: t.id
-  }))
-
-  // Create a simple selection overlay
-  const overlay = document.createElement('div')
-  overlay.className = 'step-in-targets-picker'
-  const list = document.createElement('div')
-  list.className = 'step-in-targets-list'
-  for (const item of items) {
-    const entry = document.createElement('div')
-    entry.className = 'step-in-targets-item'
-    entry.textContent = item.label + (item.detail ? ` (${item.detail})` : '')
-    entry.addEventListener('click', () => {
-      debugStore.stepIntoTarget(item.targetId)
-      overlay.remove()
-    })
-    list.appendChild(entry)
-  }
-  overlay.appendChild(list)
-
-  // Close on outside click or Escape
-  const closeOverlay = () => overlay.remove()
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) closeOverlay()
-  })
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      closeOverlay()
-      document.removeEventListener('keydown', onKey)
-    }
-  }
-  document.addEventListener('keydown', onKey)
-
-  document.body.appendChild(overlay)
-}
-
-function registerBreakpointContextMenuActions(editorInstance: monaco.editor.IStandaloneCodeEditor) {
-  editorInstance.addAction({
-    id: 'debug.addConditionalBreakpoint',
-    label: '添加条件断点...',
-    contextMenuGroupId: 'debug',
-    contextMenuOrder: 1,
-    run: () => {
-      const position = editorInstance.getPosition()
-      if (position) {
-        showBreakpointInlineEditor(editorInstance, position.lineNumber, 'expression')
-      }
-    }
-  })
-
-  editorInstance.addAction({
-    id: 'debug.addLogpoint',
-    label: '添加日志点...',
-    contextMenuGroupId: 'debug',
-    contextMenuOrder: 2,
-    run: () => {
-      const position = editorInstance.getPosition()
-      if (position) {
-        showBreakpointInlineEditor(editorInstance, position.lineNumber, 'logMessage')
-      }
-    }
-  })
-
-  editorInstance.addAction({
-    id: 'debug.editBreakpointCondition',
-    label: '编辑断点...',
-    contextMenuGroupId: 'debug',
-    contextMenuOrder: 3,
-    precondition: undefined,
-    run: () => {
-      const position = editorInstance.getPosition()
-      if (!position || !activeTab.value) return
-
-      const filePath = activeTab.value.path
-      const existingBps = debugStore.getBreakpointsForFile(filePath)
-      const existingBp = existingBps.find(bp => bp.line === position.lineNumber)
-
-      if (existingBp) {
-        let mode: BreakpointEditMode = 'expression'
-        let initialValue = ''
-        if (existingBp.logMessage) {
-          mode = 'logMessage'
-          initialValue = existingBp.logMessage
-        } else if (existingBp.hitCondition) {
-          mode = 'hitCount'
-          initialValue = existingBp.hitCondition
-        } else if (existingBp.condition) {
-          mode = 'expression'
-          initialValue = existingBp.condition
-        }
-        showBreakpointInlineEditor(editorInstance, position.lineNumber, mode, initialValue)
-      } else {
-        showBreakpointInlineEditor(editorInstance, position.lineNumber, 'expression')
-      }
-    }
-  })
-
-  // 运行到光标
-  editorInstance.addAction({
-    id: 'debug.runToCursor',
-    label: '运行到光标',
-    contextMenuGroupId: 'debug',
-    contextMenuOrder: 4,
-    keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.F10],
-    precondition: undefined,
-    run: () => {
-      if (!debugStore.isPaused || !activeTab.value) return
-      const position = editorInstance.getPosition()
-      if (position) {
-        debugStore.runToCursor(activeTab.value.path, position.lineNumber)
-      }
-    }
-  })
-
-  // Step Into 目标选择
-  editorInstance.addAction({
-    id: 'debug.stepIntoTarget',
-    label: '单步进入目标...',
-    contextMenuGroupId: 'debug',
-    contextMenuOrder: 5,
-    precondition: undefined,
-    run: async () => {
-      if (!debugStore.isPaused) return
-      const targets = await debugStore.getStepInTargets()
-      if (targets.length === 0) {
-        // No targets available, fall back to regular step into
-        await debugStore.stepInto()
-        return
-      }
-      if (targets.length === 1) {
-        await debugStore.stepIntoTarget(targets[0].id)
-        return
-      }
-      // Show quick pick for multiple targets
-      showStepInTargetsPicker(editorInstance, targets)
-    }
-  })
-}
-
 // 监听 inline blame 显示状态变化
 watch(() => blameStore.showInlineBlame, (show) => {
   if (blameProvider) {
@@ -1229,10 +867,7 @@ onUnmounted(() => {
   disposeDebugHoverProvider()
 
   // 清理断点内联编辑器
-  if (activeBreakpointWidget) {
-    activeBreakpointWidget.dispose()
-    activeBreakpointWidget = null
-  }
+  disposeBreakpointWidget()
 })
 </script>
 
