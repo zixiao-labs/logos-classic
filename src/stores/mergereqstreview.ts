@@ -150,7 +150,7 @@ export const useMergeReqsReviewStore = defineStore('mergereqstreview', {
 
       try {
         const provider = settingsStore.devops.provider
-        this.provider = provider ?? null
+        this.provider = (provider === 'none' ? null : provider) ?? null
 
         if (provider === 'github') {
           const token = settingsStore.devops.githubToken || undefined

@@ -14,8 +14,9 @@ let debouncedRefresh: ((repoPath: string) => void) | null = null
 // 初始化防抖刷新函数（延迟初始化，避免循环依赖）
 function initDebouncedRefresh(store: ReturnType<typeof useGitStore>) {
   if (!debouncedRefresh) {
-    debouncedRefresh = debounce((repoPath: string) => {
-      store.refresh(repoPath, true)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    debouncedRefresh = debounce((...args: any[]) => {
+      store.refresh(args[0] as string, true)
     }, 500) // 500ms 防抖
   }
 }

@@ -13,7 +13,6 @@ import type {
   SessionState,
   BreakpointInfo,
   DebugConfig,
-  Thread,
   StackFrame,
   Scope,
   Variable,
@@ -22,8 +21,6 @@ import type {
   CompoundConfig,
   DebugConsoleMessage,
   DebugSessionInfo,
-  ExceptionFilterState,
-  DataBreakpoint,
   DataBreakpointAccessType,
   DetectedDebugger,
   DebugState

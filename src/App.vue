@@ -102,7 +102,7 @@ const recentCommands = computed<Command[]>(() => {
 })
 
 // 索引进度与 LSP 服务器状态（由 useAppLifecycle 管理）
-const { indexingProgress, indexingJustCompleted, showIndexingStatus, lspServers } = useAppLifecycle({ intelligenceStore })
+const { indexingProgress, showIndexingStatus, lspServers } = useAppLifecycle({ intelligenceStore })
 
 let problemsSubscription: monaco.IDisposable | null = null
 let problemsRefreshTimer: ReturnType<typeof setTimeout> | null = null

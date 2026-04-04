@@ -3492,6 +3492,8 @@ declare global {
         createPR: (repoPath: string, title: string, body: string, head: string, base: string, token?: string) => Promise<any>
         listIssues: (repoPath: string, token?: string, state?: 'open' | 'closed' | 'all', perPage?: number) => Promise<any[]>
         createIssue: (repoPath: string, title: string, body: string, labels?: string[], token?: string) => Promise<any>
+        listPRComments: (repoPath: string, prNumber: number, token?: string) => Promise<any[]>
+        createPRComment: (repoPath: string, prNumber: number, body: string, token?: string) => Promise<any>
       }
 
       // GitLab CI
@@ -3509,6 +3511,7 @@ declare global {
         cancelPipeline: (repoPath: string, baseUrl: string, pipelineId: number, token?: string) => Promise<any>
         retryPipeline: (repoPath: string, baseUrl: string, pipelineId: number, token?: string) => Promise<any>
         getJobLog: (repoPath: string, baseUrl: string, jobId: number, token?: string) => Promise<string>
+        listMergeRequests: (repoPath: string, baseUrl: string, token?: string, state?: 'open' | 'closed' | 'all', perPage?: number) => Promise<any[]>
       }
 
       // Package Manager
