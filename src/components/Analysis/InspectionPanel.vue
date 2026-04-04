@@ -140,8 +140,7 @@ function getCategoryName(category: string): string {
 async function navigateToResult(result: InspectionResult) {
   const filePath = getFilePath(result)
   if (filePath && filePath !== 'Unknown') {
-    await editorStore.openFile(filePath)
-    // TODO: 跳转到具体行号
+    await editorStore.navigateToLocation(filePath, result.range.startLine, result.range.startColumn)
   }
 }
 

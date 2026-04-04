@@ -5,6 +5,7 @@
  */
 
 import { ref, watch, onMounted, onUnmounted, computed, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
 import * as monaco from 'monaco-editor'
 import { useEditorStore } from '@/stores/editor'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
@@ -12,6 +13,7 @@ import { useDebugStore, type BreakpointInfo } from '@/stores/debug'
 import { useIntelligenceStore } from '@/stores/intelligence'
 import { useBlameStore } from '@/stores/blame'
 import { useFileHistoryStore } from '@/stores/fileHistory'
+import { useDiffStore } from '@/stores/diff'
 import { getIntelligenceManager, destroyIntelligenceManager } from '@/services/lsp'
 import { initializeMonacoLanguages } from '@/services/monaco/languageConfig'
 import { registerExtensionProviders } from '@/services/extensions/extensionProviders'
@@ -29,11 +31,13 @@ import '@mdui/icons/chevron-right.js'
 import '@mdui/icons/folder-open.js'
 import '@mdui/icons/insert-drive-file.js'
 
+const router = useRouter()
 const editorStore = useEditorStore()
 const fileExplorerStore = useFileExplorerStore()
 const debugStore = useDebugStore()
 const intelligenceStore = useIntelligenceStore()
 const blameStore = useBlameStore()
+const diffStore = useDiffStore()
 const fileHistoryStore = useFileHistoryStore()
 const editorContainer = ref<HTMLElement | null>(null)
 let editor: monaco.editor.IStandaloneCodeEditor | null = null
@@ -682,9 +686,8 @@ function registerGitLensContextMenuActions(editorInstance: monaco.editor.IStanda
     run: async () => {
       if (activeTab.value && fileExplorerStore.rootPath) {
         const relativePath = activeTab.value.path.replace(fileExplorerStore.rootPath + '/', '')
-        // TODO: 实现与上一版本比较功能，跳转到 diff 视图
-        console.log('Compare with previous:', relativePath)
-        // 这里应该打开 diff 视图，稍后实现
+        await diffStore.openDiff(fileExplorerStore.rootPath, relativePath, false)
+        router.push('/diff')
       }
     }
   })
@@ -725,8 +728,8 @@ function registerGitLensContextMenuActions(editorInstance: monaco.editor.IStanda
     contextMenuOrder: 6,
     run: () => {
       if (blameStore.currentLineBlame && !blameStore.currentLineBlame.isUncommitted) {
-        // TODO: 跳转到 Git Graph 并选中该 commit
-        console.log('Show in Git Graph:', blameStore.currentLineBlame.commitHash)
+        const hash = blameStore.currentLineBlame.commitHash
+        window.dispatchEvent(new CustomEvent('logos:revealInGitGraph', { detail: { hash } }))
       }
     }
   })

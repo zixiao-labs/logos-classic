@@ -307,6 +307,9 @@ export class LanguageDaemonService extends EventEmitter {
     await new Promise(resolve => setTimeout(resolve, 100))
 
     if (this.process) {
+      this.process.removeAllListeners()
+      this.process.stdout?.removeAllListeners()
+      this.process.stderr?.removeAllListeners()
       this.process.kill()
       this.process = null
     }

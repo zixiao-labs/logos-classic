@@ -104,73 +104,14 @@ const groupedDependencies = computed(() => {
 
 // 刷新依赖检查
 async function refreshDependencies() {
+  const rootPath = fileExplorerStore.rootPath
+  if (!rootPath) return
   isLoading.value = true
   try {
-    // TODO: 实际调用后端服务获取依赖信息
-    // 这里使用模拟数据
-    await new Promise(resolve => setTimeout(resolve, 1000))
-
-    dependencies.value = [
-      {
-        name: 'lodash',
-        version: '4.17.15',
-        latestVersion: '4.17.21',
-        license: 'MIT',
-        isOutdated: true,
-        isDev: false,
-        vulnerabilities: [
-          {
-            id: 'CVE-2021-23337',
-            severity: 'high',
-            title: 'Command Injection',
-            fixedIn: '4.17.21'
-          }
-        ]
-      },
-      {
-        name: 'axios',
-        version: '0.21.1',
-        latestVersion: '1.6.0',
-        license: 'MIT',
-        isOutdated: true,
-        isDev: false,
-        vulnerabilities: [
-          {
-            id: 'CVE-2021-3749',
-            severity: 'medium',
-            title: 'Server-Side Request Forgery',
-            fixedIn: '0.21.2'
-          }
-        ]
-      },
-      {
-        name: 'vue',
-        version: '3.3.0',
-        latestVersion: '3.4.0',
-        license: 'MIT',
-        isOutdated: true,
-        isDev: false,
-        vulnerabilities: []
-      },
-      {
-        name: 'typescript',
-        version: '5.3.0',
-        latestVersion: '5.3.0',
-        license: 'Apache-2.0',
-        isOutdated: false,
-        isDev: true,
-        vulnerabilities: []
-      },
-      {
-        name: 'vite',
-        version: '5.0.0',
-        latestVersion: '5.0.0',
-        license: 'MIT',
-        isOutdated: false,
-        isDev: true,
-        vulnerabilities: []
-      }
-    ]
+    dependencies.value = await window.electronAPI.pkg.scanDependencies(rootPath)
+  } catch (err) {
+    console.error('Failed to scan dependencies:', err)
+    dependencies.value = []
   } finally {
     isLoading.value = false
   }
@@ -209,14 +150,28 @@ function getSeverityLabel(severity: string): string {
 
 // 更新依赖
 async function updateDependency(dep: Dependency) {
-  // TODO: 实际调用 npm/yarn 更新命令
-  console.log(`Updating ${dep.name} to ${dep.latestVersion}`)
+  const rootPath = fileExplorerStore.rootPath
+  if (!rootPath) return
+  try {
+    await window.electronAPI.pkg.updateDependency(rootPath, dep.name)
+    await refreshDependencies()
+  } catch (err) {
+    console.error(`Failed to update ${dep.name}:`, err)
+  }
 }
 
 // 更新所有
 async function updateAll() {
-  // TODO: 批量更新
-  console.log('Updating all dependencies')
+  const rootPath = fileExplorerStore.rootPath
+  if (!rootPath) return
+  isLoading.value = true
+  try {
+    await window.electronAPI.pkg.updateAll(rootPath)
+    await refreshDependencies()
+  } catch (err) {
+    console.error('Failed to update all dependencies:', err)
+    isLoading.value = false
+  }
 }
 
 // 初始化

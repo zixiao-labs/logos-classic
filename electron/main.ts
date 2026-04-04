@@ -17,6 +17,7 @@ import { registerMemoryMonitorHandlers } from './services/memoryMonitorService'
 import { registerExtensionHandlers, cleanupExtensionHost, createDebugAdapterDescriptorFromExtension } from './services/extensionService'
 import { registerWasmExtensionHandlers, cleanupWasmExtensions } from './services/wasmExtensionService'
 import { registerAcpHandlers, cleanupAcpClients } from './services/acpService'
+import { registerPackageManagerHandlers } from './services/packageManagerService'
 import { setExtensionHostDescriptorResolver } from './services/debug/adapters/adapterManager'
 
 // 环境变量
@@ -222,6 +223,9 @@ function registerAllHandlers() {
 
   // ============ GitLab CI ============
   registerGitLabHandlers()
+
+  // ============ Package Manager ============
+  registerPackageManagerHandlers()
 
   // ============ 代码智能 ============
   registerIntelligenceHandlers(getMainWindow)

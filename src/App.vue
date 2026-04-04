@@ -39,6 +39,7 @@ import { useExtensionUiStore } from '@/stores/extensionUi'
 import { useExtensionPanelsStore } from '@/stores/extensionPanels'
 import { useExtensionStatusBarStore } from '@/stores/extensionStatusBar'
 import { useProblemsStore } from '@/stores/problems'
+import { useGitGraphStore } from '@/stores/gitGraph'
 import { createAppCommands } from '@/config/commands'
 import * as monaco from 'monaco-editor'
 
@@ -84,6 +85,7 @@ const notificationStore = useNotificationStore()
 const remoteStore = useRemoteStore()
 const debugStore = useDebugStore()
 const updateStore = useUpdateStore()
+const gitGraphStore = useGitGraphStore()
 
 const commandPaletteRef = ref<InstanceType<typeof CommandPalette> | null>(null)
 const commandCenterRef = ref<HTMLElement | null>(null)
@@ -248,6 +250,14 @@ const handleExtensionShowCommands = () => {
 
 const handleExtensionQuickOpen = () => {
   openQuickOpen()
+}
+
+const handleRevealInGitGraph = (event: Event) => {
+  const hash = (event as CustomEvent<{ hash: string }>).detail?.hash
+  if (!hash) return
+  gitGraphStore.selectCommit(hash)
+  activeSidebarPanel.value = 'git'
+  sidebarOpen.value = true
 }
 
 // 导航项 (移除终端，改为底部面板)
@@ -548,6 +558,7 @@ onMounted(async () => {
   window.addEventListener('extensions:open-settings', handleExtensionOpenSettings)
   window.addEventListener('extensions:show-commands', handleExtensionShowCommands)
   window.addEventListener('extensions:quick-open', handleExtensionQuickOpen)
+  window.addEventListener('logos:revealInGitGraph', handleRevealInGitGraph)
   // 监听问题变化
   problemsStore.refreshFromMonaco()
   problemsSubscription = monaco.editor.onDidChangeMarkers(() => {
@@ -687,6 +698,7 @@ onUnmounted(() => {
   window.removeEventListener('extensions:open-settings', handleExtensionOpenSettings)
   window.removeEventListener('extensions:show-commands', handleExtensionShowCommands)
   window.removeEventListener('extensions:quick-open', handleExtensionQuickOpen)
+  window.removeEventListener('logos:revealInGitGraph', handleRevealInGitGraph)
 
   if (problemsSubscription) {
     problemsSubscription.dispose()

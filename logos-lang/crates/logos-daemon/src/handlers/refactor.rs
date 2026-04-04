@@ -233,7 +233,12 @@ pub fn can_safe_delete(state: &State, params: &Value, id: Option<RequestId>) -> 
         params.range.end.character,
     );
 
-    let ctx = logos_refactor::RefactorContext::new(doc.content(), uri, selection, language);
+    let mut ctx = logos_refactor::RefactorContext::new(doc.content(), uri, selection, language);
+    // Keep index alive for the lifetime of ctx (borrow checker requirement)
+    let _index_holder = state.get_indexer().map(|idx| idx.get_index());
+    if let Some(ref index) = _index_holder {
+        ctx = ctx.with_index(&index.symbols, &index.call_graph);
+    }
 
     match logos_refactor::safe_delete::analyze(&ctx) {
         Ok(analysis) => {
@@ -305,7 +310,12 @@ pub fn safe_delete(state: &State, params: &Value, id: Option<RequestId>) -> Resp
         params.range.end.character,
     );
 
-    let ctx = logos_refactor::RefactorContext::new(doc.content(), uri, selection, language);
+    let mut ctx = logos_refactor::RefactorContext::new(doc.content(), uri, selection, language);
+    // Keep index alive for the lifetime of ctx (borrow checker requirement)
+    let _index_holder = state.get_indexer().map(|idx| idx.get_index());
+    if let Some(ref index) = _index_holder {
+        ctx = ctx.with_index(&index.symbols, &index.call_graph);
+    }
 
     match logos_refactor::safe_delete::delete(&ctx) {
         Ok(result) => {

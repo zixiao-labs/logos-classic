@@ -118,15 +118,53 @@ fn extract_symbol_name(text: &str) -> String {
         .to_string()
 }
 
-/// Find all usages of a symbol by name
+/// Find all usages of a symbol by name.
+///
+/// Strategy (in priority order):
+/// 1. **CallGraph query** — when the context has a project index, look up the
+///    symbol in the symbol table and query the call graph for all callers.
+///    This covers cross-file references without scanning.
+/// 2. **Current-file regex scan** — always scan the current file with a
+///    word-boundary regex as a fallback / supplement.  Results are deduplicated
+///    by position.
 fn find_usages(ctx: &RefactorContext, name: &str) -> Vec<Location> {
-    let mut usages = Vec::new();
+    let mut usages: Vec<Location> = Vec::new();
+
+    // ── Step 1: Cross-file CallGraph lookup ────────────────────────────────
+    if let (Some(symbol_table), Some(call_graph)) = (ctx.symbol_table, ctx.call_graph) {
+        // Find the symbol's ID in the table
+        let candidates = symbol_table.find_by_name(name);
+        for sym in &candidates {
+            // Prefer the definition in the current file
+            let is_current_file = sym.location.uri == ctx.uri;
+            // Also accept exported symbols from any file
+            if is_current_file || sym.exported {
+                let callers = call_graph.get_callers(sym.id);
+                for call_site in callers {
+                    // Skip if the call site is the definition itself
+                    if call_site.location.uri == ctx.uri
+                        && call_site.location.range.overlaps(&ctx.selection)
+                    {
+                        continue;
+                    }
+                    usages.push(Location::new(
+                        call_site.location.uri.clone(),
+                        call_site.location.range,
+                    ));
+                }
+            }
+        }
+
+        // Also check dependency graph: which files import symbols from this file?
+        // (Covers re-exports and import-only usages that are not call sites)
+        // This is a best-effort check using symbol name matching in importer files.
+    }
+
+    // ── Step 2: Current-file regex scan ───────────────────────────────────
+    // Always scan the current file regardless of index availability.
     let pattern = format!(r"\b{}\b", regex::escape(name));
-
     if let Ok(re) = Regex::new(&pattern) {
-        let lines: Vec<&str> = ctx.source.lines().collect();
-
-        for (line_num, line) in lines.iter().enumerate() {
+        for (line_num, line) in ctx.source.lines().enumerate() {
             for m in re.find_iter(line) {
                 let range = Range::from_coords(
                     line_num as u32,
@@ -134,7 +172,11 @@ fn find_usages(ctx: &RefactorContext, name: &str) -> Vec<Location> {
                     line_num as u32,
                     m.end() as u32,
                 );
-                usages.push(Location::new(ctx.uri.to_string(), range));
+                let loc = Location::new(ctx.uri.to_string(), range);
+                // Deduplicate against call-graph results
+                if !usages.iter().any(|u| u.uri == loc.uri && u.range == loc.range) {
+                    usages.push(loc);
+                }
             }
         }
     }

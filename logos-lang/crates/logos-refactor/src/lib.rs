@@ -168,7 +168,6 @@ pub enum RefactorError {
 }
 
 /// Context for refactoring operations
-#[derive(Debug)]
 pub struct RefactorContext<'a> {
     /// The source code
     pub source: &'a str,
@@ -178,6 +177,12 @@ pub struct RefactorContext<'a> {
     pub selection: Range,
     /// Language of the document
     pub language: logos_parser::LanguageId,
+    /// Optional project-wide symbol table for cross-file analysis.
+    /// When provided, safe_delete will query the call graph for usages
+    /// in files other than the current one.
+    pub symbol_table: Option<&'a logos_index::symbol_table::SymbolTable>,
+    /// Optional call graph for cross-file call site queries.
+    pub call_graph: Option<&'a logos_index::symbol_table::CallGraph>,
 }
 
 impl<'a> RefactorContext<'a> {
@@ -192,13 +197,40 @@ impl<'a> RefactorContext<'a> {
             uri,
             selection,
             language,
+            symbol_table: None,
+            call_graph: None,
         }
+    }
+
+    /// Attach project index for cross-file refactoring operations.
+    pub fn with_index(
+        mut self,
+        symbol_table: &'a logos_index::symbol_table::SymbolTable,
+        call_graph: &'a logos_index::symbol_table::CallGraph,
+    ) -> Self {
+        self.symbol_table = Some(symbol_table);
+        self.call_graph = Some(call_graph);
+        self
     }
 
     /// Get the selected text
     pub fn selected_text(&self) -> &str {
         self.text_in_range(self.selection)
     }
+}
+
+impl<'a> std::fmt::Debug for RefactorContext<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RefactorContext")
+            .field("uri", &self.uri)
+            .field("selection", &self.selection)
+            .field("language", &self.language)
+            .field("has_index", &self.symbol_table.is_some())
+            .finish()
+    }
+}
+
+impl<'a> RefactorContext<'a> {
 
     /// Get text in a given range
     pub fn text_in_range(&self, range: Range) -> &str {

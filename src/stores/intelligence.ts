@@ -292,7 +292,7 @@ export const useIntelligenceStore = defineStore('intelligence', {
             ...merged.smartModeThreshold
           }
         }
-        const mode: IntelligenceMode = 'smart'
+        const mode: IntelligenceMode = (merged.preferredMode as IntelligenceMode) ?? this.mode
         if (mode !== this.mode) {
           await this.setMode(mode, { skipLocalStorage: true })
         }

@@ -8,6 +8,7 @@ description = "Refactoring engine for Logos language service"
 
 [dependencies]
 logos-core.workspace = true
+logos-index.workspace = true
 logos-parser.workspace = true
 logos-semantic.workspace = true
 thiserror.workspace = true

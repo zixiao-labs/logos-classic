@@ -8,6 +8,7 @@ description = "Symbol indexing for Logos language service"
 
 [dependencies]
 logos-core.workspace = true
+logos-semantic.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 regex.workspace = true

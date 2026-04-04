@@ -16,6 +16,7 @@ use crate::python_adapter::PythonAdapter;
 use crate::rust_adapter::RustAdapter;
 use crate::symbol_table::{CallSite, CallType, ProjectIndex, SmartSymbol, SymbolId};
 use crate::typescript_adapter::TypeScriptAdapter;
+use logos_semantic::type_infer::{Type, TypeContext};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -97,6 +98,31 @@ impl ProjectIndexer {
 
         let uri = path_to_uri(path);
         let result = adapter.analyze(&uri, &content);
+
+        // Build a TypeContext for this file from symbol type_info.
+        // This allows hover and completion handlers to look up inferred types
+        // for symbols that are referenced but defined elsewhere in the same scope.
+        let mut file_type_ctx = TypeContext::new();
+        for symbol in &result.symbols {
+            if let Some(ref ti) = symbol.type_info {
+                let ty = if ti.return_type.is_some() || !ti.param_types.is_empty() {
+                    // Function type: encode as Class with signature string
+                    let params: Vec<String> = ti.param_types.iter()
+                        .map(|p| p.type_expr.clone())
+                        .collect();
+                    let ret = ti.return_type.as_ref()
+                        .map(|r| r.type_expr.as_str())
+                        .unwrap_or("void");
+                    Type::Class(format!("({}) -> {}", params.join(", "), ret))
+                } else if !ti.type_expr.is_empty() {
+                    Type::Class(ti.type_expr.clone())
+                } else {
+                    Type::Unknown
+                };
+                file_type_ctx.bind(symbol.name.clone(), ty);
+            }
+        }
+        self.index.type_contexts.insert(uri.clone(), file_type_ctx);
 
         // Add symbols to the index
         for symbol in &result.symbols {
@@ -314,7 +340,13 @@ impl ProjectIndexer {
     }
 
     /// Resolve a callee name to a SymbolId.
-    /// Checks: same-file symbols first, then project-wide by name/qualified name.
+    ///
+    /// Resolution order:
+    /// 1. Same-file symbol by simple name
+    /// 2. Exact qualified-name lookup in symbol table
+    /// 3. Qualified-name segment resolution: parse `a.b.c()` → resolve `a`'s
+    ///    type from the file's TypeContext, then find method `b.c` on that type
+    /// 4. Project-wide name search (prefers exported symbols)
     fn resolve_callee(
         &self,
         callee_name: &str,
@@ -326,20 +358,80 @@ impl ProjectIndexer {
             return Some(sym.id);
         }
 
-        // 2. By qualified name (project-wide)
+        // 2. Exact qualified name lookup (project-wide)
         if let Some(ref qn) = qualified_name {
             if let Some(sym) = self.index.symbols.find_by_qualified_name(qn) {
                 return Some(sym.id);
             }
+
+            // 3. Segment-based resolution for dotted qualified names (e.g. "obj.method")
+            //    Split on '.' and resolve the base object's type, then look for the method.
+            if let Some(id) = self.resolve_qualified_segments(qn, file_symbols) {
+                return Some(id);
+            }
         }
 
-        // 3. By name (project-wide) — pick the first exported match
+        // 4. Project-wide by simple name — prefer exported match
         let candidates = self.index.symbols.find_by_name(callee_name);
         if let Some(sym) = candidates.iter().find(|s| s.exported) {
             return Some(sym.id);
         }
-        // If no exported match, take first candidate
         candidates.first().map(|s| s.id)
+    }
+
+    /// Resolve a dotted qualified name like `foo.bar.baz` by:
+    /// 1. Looking up the type of `foo` in the per-file TypeContext
+    /// 2. Searching for a symbol whose qualified name begins with that type name
+    ///    and ends with the remaining segments (`bar.baz`)
+    fn resolve_qualified_segments(
+        &self,
+        qualified_name: &str,
+        file_symbols: &[SmartSymbol],
+    ) -> Option<SymbolId> {
+        let segments: Vec<&str> = qualified_name.splitn(2, '.').collect();
+        if segments.len() < 2 {
+            return None;
+        }
+        let base_name = segments[0];
+        let member_path = segments[1]; // everything after the first dot
+
+        // Look up the base object's type.
+        // First try file-level TypeContext (populated during indexing).
+        let base_type_name: Option<String> = {
+            // Find the base object's file URI from any file symbol
+            let uri = file_symbols.first().map(|s| s.location.uri.as_str());
+            uri.and_then(|u| self.index.get_type_for_symbol(u, base_name))
+                .and_then(|ty| match ty {
+                    Type::Class(name) => Some(name),
+                    _ => None,
+                })
+                // Fallback: find a symbol with this name in the current file and use its type_info
+                .or_else(|| {
+                    file_symbols
+                        .iter()
+                        .find(|s| s.name == base_name)
+                        .and_then(|s| s.type_info.as_ref())
+                        .map(|ti| ti.type_expr.clone())
+                })
+        };
+
+        if let Some(type_name) = base_type_name {
+            // Build expected qualified name: "<TypeName>.<member_path>"
+            let expected_qn = format!("{}.{}", type_name, member_path);
+            if let Some(sym) = self.index.symbols.find_by_qualified_name(&expected_qn) {
+                return Some(sym.id);
+            }
+            // Also try just the last segment as a method name on the type
+            let last_segment = member_path.rsplit('.').next().unwrap_or(member_path);
+            let candidates = self.index.symbols.find_by_name(last_segment);
+            for sym in &candidates {
+                if sym.qualified_name.starts_with(&type_name) {
+                    return Some(sym.id);
+                }
+            }
+        }
+
+        None
     }
 
     /// Post-indexing pass: placeholder for future deferred call resolution.

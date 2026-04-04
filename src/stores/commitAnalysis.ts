@@ -9,6 +9,7 @@ import type {
   SuggestionCategory,
   SuggestionSeverity
 } from '@/types/commitAnalysis'
+import { getErrorMessage } from '@/utils'
 
 export interface CommitAnalysisState {
   /** 当前分析结果 */
@@ -157,7 +158,7 @@ export const useCommitAnalysisStore = defineStore('commitAnalysis', {
           this.analysisHistory.pop()
         }
       } catch (error) {
-        this.error = (error as Error).message
+        this.error = getErrorMessage(error)
         throw error
       } finally {
         this.loading = false
@@ -177,7 +178,7 @@ export const useCommitAnalysisStore = defineStore('commitAnalysis', {
         const analysis = await window.electronAPI.commitAnalysis.analyzeStaged(repoPath)
         this.currentAnalysis = analysis
       } catch (error) {
-        this.error = (error as Error).message
+        this.error = getErrorMessage(error)
         throw error
       } finally {
         this.loading = false
@@ -222,7 +223,7 @@ export const useCommitAnalysisStore = defineStore('commitAnalysis', {
 
         return analyses
       } catch (error) {
-        this.error = (error as Error).message
+        this.error = getErrorMessage(error)
         throw error
       } finally {
         this.loading = false
@@ -236,7 +237,7 @@ export const useCommitAnalysisStore = defineStore('commitAnalysis', {
       try {
         return await window.electronAPI.commitAnalysis.getCommitDiff(repoPath, commitHash)
       } catch (error) {
-        this.error = (error as Error).message
+        this.error = getErrorMessage(error)
         throw error
       }
     },
@@ -256,7 +257,7 @@ export const useCommitAnalysisStore = defineStore('commitAnalysis', {
           filePath
         )
       } catch (error) {
-        this.error = (error as Error).message
+        this.error = getErrorMessage(error)
         throw error
       }
     },

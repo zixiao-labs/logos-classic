@@ -174,6 +174,63 @@ function createIpcHandle(): string {
   return path.join(os.tmpdir(), `logos-vscode-${token}.sock`)
 }
 
+/**
+ * Write a length-prefixed message to a socket.
+ * VS Code IPC uses: 4-byte big-endian uint32 length header + UTF-8 JSON body.
+ */
+function writeVscodeIpcMessage(socket: net.Socket, message: unknown): void {
+  const body = Buffer.from(JSON.stringify(message), 'utf-8')
+  const header = Buffer.allocUnsafe(4)
+  header.writeUInt32BE(body.length, 0)
+  socket.write(Buffer.concat([header, body]))
+}
+
+/**
+ * Build the minimum init data the VS Code extension host expects.
+ * Sent in response to the extension host's ready signal.
+ */
+function buildVscodeInitData(): Record<string, unknown> {
+  const extensionsRoot = path.join(app.getPath('userData'), 'extensions')
+  const folders = workspaceRoot
+    ? [{ uri: { scheme: 'file', path: workspaceRoot }, name: path.basename(workspaceRoot), index: 0 }]
+    : []
+
+  return {
+    parentPid: process.pid,
+    appRoot: app.getAppPath(),
+    appName: 'logos',
+    appHost: 'desktop',
+    appUriScheme: 'logos',
+    extensionHostLogsPath: { scheme: 'file', path: app.getPath('logs') },
+    logLevel: 2, // Info
+    loggers: [],
+    autoStart: true,
+    remote: { isRemote: false, authority: undefined, connectionData: null },
+    workspace: workspaceRoot
+      ? { id: `logos-ws-${path.basename(workspaceRoot)}`, name: path.basename(workspaceRoot), folders }
+      : null,
+    resolvedExtensions: [],
+    hostExtensions: [],
+    extensions: [],
+    telemetryInfo: {
+      sessionId: '',
+      machineId: 'logos-machine',
+      firstSessionDate: new Date().toISOString(),
+      msftInternal: false
+    },
+    environment: {
+      isExtensionTelemetryLoggingOnly: false,
+      isExtensionDevelopment: false,
+      extensionTestsLocationURI: null,
+      appRoot: app.getAppPath(),
+      appName: 'logos',
+      extensionsPath: extensionsRoot
+    },
+    version: '1.85.0',
+    commit: `logos-${app.getVersion()}`
+  }
+}
+
 async function ensureVscodeIpcServer(): Promise<string> {
   if (vscodeIpcServer && vscodeIpcHandle) {
     return vscodeIpcHandle
@@ -181,11 +238,47 @@ async function ensureVscodeIpcServer(): Promise<string> {
 
   const handle = createIpcHandle()
   const server = net.createServer((socket) => {
+    let recvBuffer = Buffer.alloc(0)
+
     socket.on('error', () => {
-      // ignore socket errors for now
+      // ignore individual socket errors
     })
-    socket.on('data', () => {
-      // TODO: hook VS Code IPC protocol here (init data + RPC)
+
+    socket.on('data', (chunk: Buffer) => {
+      recvBuffer = Buffer.concat([recvBuffer, chunk])
+
+      // Parse all complete length-prefixed messages
+      while (recvBuffer.length >= 4) {
+        const msgLen = recvBuffer.readUInt32BE(0)
+        if (recvBuffer.length < 4 + msgLen) break
+
+        const msgData = recvBuffer.slice(4, 4 + msgLen).toString('utf-8')
+        recvBuffer = recvBuffer.slice(4 + msgLen)
+
+        let message: Record<string, unknown>
+        try {
+          message = JSON.parse(msgData)
+        } catch {
+          console.error('[vscode-ipc] Failed to parse message:', msgData.slice(0, 200))
+          continue
+        }
+
+        // Extension host signals readiness — respond with init data
+        const msgType = message.type as string | undefined
+        if (
+          msgType === 'VSCODE_EXTHOST_IPC_READY' ||
+          msgType === 'ready' ||
+          message.method === 'ready'
+        ) {
+          writeVscodeIpcMessage(socket, buildVscodeInitData())
+          continue
+        }
+
+        // Route other messages to the host process via Electron IPC
+        if (hostProcess && hostState.status === 'running') {
+          hostProcess.send?.({ type: 'vscodeSocketMessage', payload: message })
+        }
+      }
     })
   })
 
@@ -690,6 +783,11 @@ export async function stopExtensionHost(): Promise<void> {
       clearTimeout(timeout)
       cleanupVscodeIpcServer().then(resolve).catch(() => resolve())
     })
+
+    processToStop.removeAllListeners('message')
+    processToStop.removeAllListeners('error')
+    processToStop.stdout?.removeAllListeners()
+    processToStop.stderr?.removeAllListeners()
 
     processToStop.send?.({ type: 'shutdown' })
   })

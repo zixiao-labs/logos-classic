@@ -27,11 +27,11 @@ export class CompletionProvider implements monaco.languages.CompletionItemProvid
 
     try {
       if (this.mode === 'daemon') {
-        return this.provideDaemonCompletions(filePath, position, token)
+        return this.provideDaemonCompletions(model, filePath, position, token)
       } else if (this.mode === 'wasm') {
-        return this.provideWasmCompletions(filePath, position, token)
+        return this.provideWasmCompletions(model, filePath, position, token)
       } else {
-        return this.provideIpcCompletions(filePath, position, context, token)
+        return this.provideIpcCompletions(model, filePath, position, context, token)
       }
     } catch (error) {
       console.error('Completion error:', error)
@@ -39,7 +39,19 @@ export class CompletionProvider implements monaco.languages.CompletionItemProvid
     }
   }
 
+  /** 根据当前位置计算词语替换范围（作为补全项没有明确 range 时的默认值） */
+  private getWordRange(model: monaco.editor.ITextModel, position: monaco.Position): monaco.IRange {
+    const word = model.getWordUntilPosition(position)
+    return new monaco.Range(
+      position.lineNumber,
+      word.startColumn,
+      position.lineNumber,
+      word.endColumn
+    )
+  }
+
   private async provideIpcCompletions(
+    model: monaco.editor.ITextModel,
     filePath: string,
     position: monaco.Position,
     context: monaco.languages.CompletionContext,
@@ -56,41 +68,38 @@ export class CompletionProvider implements monaco.languages.CompletionItemProvid
 
     if (token.isCancellationRequested) return null
 
+    const wordRange = this.getWordRange(model, position)
+
     return {
-      suggestions: result.suggestions.map(item => {
-        const suggestion: monaco.languages.CompletionItem = {
-          label: item.label,
-          kind: item.kind as monaco.languages.CompletionItemKind,
-          detail: item.detail,
-          documentation: item.documentation
-            ? typeof item.documentation === 'string'
-              ? item.documentation
-              : { value: item.documentation.value, isTrusted: item.documentation.isTrusted }
-            : undefined,
-          insertText: item.insertText,
-          insertTextRules: item.insertTextRules as monaco.languages.CompletionItemInsertTextRule,
-          sortText: item.sortText,
-          filterText: item.filterText,
-          preselect: item.preselect,
-          range: undefined as unknown as monaco.IRange,
-        }
-
-        if (item.range) {
-          suggestion.range = new monaco.Range(
-            item.range.startLineNumber,
-            item.range.startColumn,
-            item.range.endLineNumber,
-            item.range.endColumn
-          )
-        }
-
-        return suggestion
-      }),
+      suggestions: result.suggestions.map(item => ({
+        label: item.label,
+        kind: item.kind as monaco.languages.CompletionItemKind,
+        detail: item.detail,
+        documentation: item.documentation
+          ? typeof item.documentation === 'string'
+            ? item.documentation
+            : { value: item.documentation.value, isTrusted: item.documentation.isTrusted }
+          : undefined,
+        insertText: item.insertText,
+        insertTextRules: item.insertTextRules as monaco.languages.CompletionItemInsertTextRule,
+        sortText: item.sortText,
+        filterText: item.filterText,
+        preselect: item.preselect,
+        range: item.range
+          ? new monaco.Range(
+              item.range.startLineNumber,
+              item.range.startColumn,
+              item.range.endLineNumber,
+              item.range.endColumn
+            )
+          : wordRange,
+      })),
       incomplete: result.incomplete ?? false,
     }
   }
 
   private async provideDaemonCompletions(
+    model: monaco.editor.ITextModel,
     filePath: string,
     position: monaco.Position,
     token: monaco.CancellationToken
@@ -106,19 +115,22 @@ export class CompletionProvider implements monaco.languages.CompletionItemProvid
 
     if (token.isCancellationRequested) return null
 
+    const wordRange = this.getWordRange(model, position)
+
     return {
       suggestions: completions.map(item => ({
         label: item.label,
         kind: item.kind as monaco.languages.CompletionItemKind,
         detail: item.detail,
         insertText: item.label,
-        range: undefined as unknown as monaco.IRange,
+        range: wordRange,
       })),
       incomplete: false,
     }
   }
 
   private async provideWasmCompletions(
+    model: monaco.editor.ITextModel,
     filePath: string,
     position: monaco.Position,
     token: monaco.CancellationToken
@@ -135,6 +147,8 @@ export class CompletionProvider implements monaco.languages.CompletionItemProvid
 
     if (token.isCancellationRequested) return null
 
+    const wordRange = this.getWordRange(model, position)
+
     return {
       suggestions: completions.map(item => ({
         label: item.label,
@@ -148,7 +162,7 @@ export class CompletionProvider implements monaco.languages.CompletionItemProvid
         insertText: item.insertText ?? item.label,
         sortText: item.sortText,
         filterText: item.filterText,
-        range: undefined as unknown as monaco.IRange,
+        range: wordRange,
       })),
       incomplete: false,
     }
