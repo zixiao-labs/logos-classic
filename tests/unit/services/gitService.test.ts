@@ -21,29 +21,19 @@ import { resetAllMocks } from '../../setup'
  * mocking util.promisify to always return our mock regardless of the wrapped
  * function identity — this avoids ESM reference-equality issues.
  */
-const mockExecImpl = vi.fn()
+const mockExecImpl = vi.hoisted(() => vi.fn())
 
-vi.mock('child_process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('child_process')>()
-  return {
-    ...actual,
-    exec: vi.fn(),
-  }
-})
+vi.mock('child_process', () => ({
+  default: { exec: vi.fn() },
+  exec: vi.fn(),
+}))
 
-vi.mock('util', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('util')>()
-  return {
-    ...actual,
-    // Replace promisify so that any call to promisify(exec) returns our mock.
-    // cliOps.ts calls promisify exactly once at module load time (for exec).
-    promisify: (_fn: unknown) => {
-      // Return mockExecImpl for all promisify calls — cliOps only calls it
-      // with exec, and no other built-in promisify usage occurs in that module.
-      return mockExecImpl
-    },
-  }
-})
+vi.mock('util', () => ({
+  default: { promisify: (_fn: unknown) => mockExecImpl },
+  // Replace promisify so that any call to promisify(exec) returns our mock.
+  // cliOps.ts calls promisify exactly once at module load time (for exec).
+  promisify: (_fn: unknown) => mockExecImpl,
+}))
 
 // ── Helpers ────────────────────────────────────────────────────────
 

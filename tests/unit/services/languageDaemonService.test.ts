@@ -42,6 +42,7 @@ let fakeProcess: FakeChildProcess
 const mockSpawn = vi.hoisted(() => vi.fn())
 
 vi.mock('child_process', () => ({
+  default: { spawn: mockSpawn },
   spawn: mockSpawn,
 }))
 
@@ -91,6 +92,14 @@ import { LanguageDaemonService, cleanupLanguageDaemon, getLanguageDaemonService 
 
 // ── Tests ──────────────────────────────────────────────────────────
 
+// ── Shared helper: flush microtasks + setImmediate callbacks ──────────────
+/** Yield the event loop `n` times via setImmediate to drain pending microtasks. */
+async function flushAsync(n = 5): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    await new Promise<void>(resolve => setImmediate(resolve))
+  }
+}
+
 describe('LanguageDaemonService', () => {
   let service: LanguageDaemonService
   const mockGetMainWindow = vi.fn().mockReturnValue(null)
@@ -107,6 +116,39 @@ describe('LanguageDaemonService', () => {
     // Suppress errors — we don't care about stop errors in teardown.
     try { await service.stop() } catch { /* ignore */ }
   })
+
+  /**
+   * Start the daemon service and drive it through its full initialization
+   * sequence without a real process.
+   *
+   * start() sends three messages in sequence:
+   *   1. 'initialize' request   (id=1) — sync inside sendRequest()
+   *   2. 'initialized' notif    (no id) — sync after init resolves
+   *   3. 'logos/setMode' req    (id=2) — awaited, 300 s timeout
+   *
+   * We wait for each write before pushing the matching response so the
+   * response always arrives AFTER the pending-request entry is registered.
+   */
+  async function startAndResolveInit(): Promise<void> {
+    const startPromise = service.start()
+
+    // Write #1: initialize request is sent synchronously; yield once to be safe.
+    await flushAsync(1)
+    fakeProcess.pushStdout(rpcResponse(1, { capabilities: {} }))
+
+    // Writes #2 (notification) and #3 (setMode) happen in microtasks after
+    // the initialize promise resolves.  Poll until all 3 are present.
+    let attempts = 0
+    while (fakeProcess.stdin.write.mock.calls.length < 3 && attempts < 50) {
+      await new Promise<void>(resolve => setImmediate(resolve))
+      attempts++
+    }
+
+    // Write #3 (logos/setMode, id=2) is now registered in pendingRequests.
+    fakeProcess.pushStdout(rpcResponse(2, {}))
+
+    await startPromise
+  }
 
   // ── Constructor ────────────────────────────────────────────────
 
@@ -272,32 +314,6 @@ describe('LanguageDaemonService', () => {
   // ── JSON-RPC framing: handleData ──────────────────────────────
 
   describe('JSON-RPC message framing', () => {
-    /**
-     * To test handleData we need an active process.  We manually wire up a
-     * fake started state by calling start() and immediately resolving the
-     * initialize request that start() awaits.
-     */
-    async function startAndResolveInit(): Promise<void> {
-      const startPromise = service.start()
-
-      // start() awaits the 'initialize' response — respond to request id=1
-      // (first request sent by start)
-      await vi.waitFor(() => {
-        const calls = fakeProcess.stdin.write.mock.calls
-        return calls.length > 0
-      })
-
-      fakeProcess.pushStdout(rpcResponse(1, { capabilities: {} }))
-
-      // Also handle the logos/setMode request (id=2)
-      await vi.waitFor(() => {
-        return fakeProcess.stdin.write.mock.calls.length >= 2
-      })
-      fakeProcess.pushStdout(rpcResponse(2, {}))
-
-      await startPromise
-    }
-
     it('writes a correctly framed LSP message to stdin on sendRequest()', async () => {
       await startAndResolveInit()
 
@@ -380,12 +396,7 @@ describe('LanguageDaemonService', () => {
 
       // Simulate the daemon being "started" by directly pushing a notification
       // We need to reach handleData; mimic an active process
-      const startPromise = service.start()
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length > 0)
-      fakeProcess.pushStdout(rpcResponse(1, { capabilities: {} }))
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length >= 2)
-      fakeProcess.pushStdout(rpcResponse(2, {}))
-      await startPromise
+      await startAndResolveInit()
 
       const diagParams = { uri: 'file:///a.ts', diagnostics: [{ message: 'unused var' }] }
       fakeProcess.pushStdout(rpcNotification('textDocument/publishDiagnostics', diagParams))
@@ -397,12 +408,7 @@ describe('LanguageDaemonService', () => {
       const progressListener = vi.fn()
       service.on('indexingProgress', progressListener)
 
-      const startPromise = service.start()
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length > 0)
-      fakeProcess.pushStdout(rpcResponse(1, { capabilities: {} }))
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length >= 2)
-      fakeProcess.pushStdout(rpcResponse(2, {}))
-      await startPromise
+      await startAndResolveInit()
 
       const progressParams = { done: false, indexed: 42, total: 100 }
       fakeProcess.pushStdout(rpcNotification('logos/indexingProgress', progressParams))
@@ -415,12 +421,7 @@ describe('LanguageDaemonService', () => {
       const mockWindow = { webContents: { send: mockSend } }
       mockGetMainWindow.mockReturnValue(mockWindow)
 
-      const startPromise = service.start()
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length > 0)
-      fakeProcess.pushStdout(rpcResponse(1, { capabilities: {} }))
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length >= 2)
-      fakeProcess.pushStdout(rpcResponse(2, {}))
-      await startPromise
+      await startAndResolveInit()
 
       const diagParams = { uri: 'file:///a.ts', diagnostics: [] }
       fakeProcess.pushStdout(rpcNotification('textDocument/publishDiagnostics', diagParams))
@@ -433,12 +434,7 @@ describe('LanguageDaemonService', () => {
 
   describe('process exit handling', () => {
     it('rejects all pending requests when the process exits', async () => {
-      const startPromise = service.start()
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length > 0)
-      fakeProcess.pushStdout(rpcResponse(1, { capabilities: {} }))
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length >= 2)
-      fakeProcess.pushStdout(rpcResponse(2, {}))
-      await startPromise
+      await startAndResolveInit()
 
       // Issue a request but do NOT respond to it
       const pendingRequest = service.sendRequest('textDocument/hover', {}, 30000)
@@ -451,12 +447,7 @@ describe('LanguageDaemonService', () => {
     })
 
     it('reports isRunning() as false after process exit', async () => {
-      const startPromise = service.start()
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length > 0)
-      fakeProcess.pushStdout(rpcResponse(1, { capabilities: {} }))
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length >= 2)
-      fakeProcess.pushStdout(rpcResponse(2, {}))
-      await startPromise
+      await startAndResolveInit()
 
       expect(service.isRunning()).toBe(true)
 
@@ -471,12 +462,7 @@ describe('LanguageDaemonService', () => {
 
   describe('document state tracking', () => {
     it('openDocument stores document and sends didOpen notification', async () => {
-      const startPromise = service.start()
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length > 0)
-      fakeProcess.pushStdout(rpcResponse(1, { capabilities: {} }))
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length >= 2)
-      fakeProcess.pushStdout(rpcResponse(2, {}))
-      await startPromise
+      await startAndResolveInit()
 
       const writesBefore = fakeProcess.stdin.write.mock.calls.length
       await service.openDocument('file:///x.py', 'print("hi")', 'python')
@@ -491,12 +477,7 @@ describe('LanguageDaemonService', () => {
     })
 
     it('updateDocument sends didChange notification', async () => {
-      const startPromise = service.start()
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length > 0)
-      fakeProcess.pushStdout(rpcResponse(1, { capabilities: {} }))
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length >= 2)
-      fakeProcess.pushStdout(rpcResponse(2, {}))
-      await startPromise
+      await startAndResolveInit()
 
       // Open first so the document is tracked
       await service.openDocument('file:///x.py', 'print("hi")', 'python')
@@ -511,12 +492,7 @@ describe('LanguageDaemonService', () => {
     })
 
     it('closeDocument sends didClose notification', async () => {
-      const startPromise = service.start()
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length > 0)
-      fakeProcess.pushStdout(rpcResponse(1, { capabilities: {} }))
-      await vi.waitFor(() => fakeProcess.stdin.write.mock.calls.length >= 2)
-      fakeProcess.pushStdout(rpcResponse(2, {}))
-      await startPromise
+      await startAndResolveInit()
 
       await service.openDocument('file:///x.py', 'pass', 'python')
       const writesBefore = fakeProcess.stdin.write.mock.calls.length
