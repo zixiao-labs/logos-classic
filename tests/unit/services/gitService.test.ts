@@ -23,9 +23,13 @@ import { resetAllMocks } from '../../setup'
  */
 const mockExecImpl = vi.fn()
 
-vi.mock('child_process', () => ({
-  exec: vi.fn(), // cliOps imports exec then passes it to promisify
-}))
+vi.mock('child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('child_process')>()
+  return {
+    ...actual,
+    exec: vi.fn(),
+  }
+})
 
 vi.mock('util', async (importOriginal) => {
   const actual = await importOriginal<typeof import('util')>()

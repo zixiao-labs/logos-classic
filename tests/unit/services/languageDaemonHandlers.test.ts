@@ -215,16 +215,15 @@ describe('registerLanguageDaemonHandlers', () => {
   })
 
   describe('daemon:isRunning handler', () => {
-    it('returns false when daemon is not running', () => {
+    it('returns false when daemon is not running', async () => {
       mockDaemon.isRunning.mockReturnValueOnce(false)
-      const result = invokeHandler('daemon:isRunning')
-      // synchronous handler — result is the return value, not a promise
+      const result = await invokeHandler('daemon:isRunning')
       expect(result).toBe(false)
     })
 
-    it('returns true when daemon is running', () => {
+    it('returns true when daemon is running', async () => {
       mockDaemon.isRunning.mockReturnValueOnce(true)
-      expect(invokeHandler('daemon:isRunning')).toBe(true)
+      expect(await invokeHandler('daemon:isRunning')).toBe(true)
     })
   })
 

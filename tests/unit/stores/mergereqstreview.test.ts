@@ -274,6 +274,7 @@ describe('MergeReqsReview Store', () => {
       const settingsStore = useSettingsStore()
       settingsStore.devops.provider = 'gitlab'
       settingsStore.devops.gitlabUrl = ''
+      settingsStore.devops.gitlabToken = ''
       mockGitlab.listMergeRequests.mockResolvedValue([])
 
       const store = useMergeReqsReviewStore()

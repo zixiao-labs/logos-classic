@@ -23,9 +23,13 @@ vi.mock('electron', () => ({
   },
 }))
 
-vi.mock('child_process', () => ({
-  exec: vi.fn(),
-}))
+vi.mock('child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('child_process')>()
+  return {
+    ...actual,
+    exec: vi.fn(),
+  }
+})
 
 vi.mock('util', () => ({
   promisify: (fn: unknown) => fn,

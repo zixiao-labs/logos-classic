@@ -39,7 +39,7 @@ class FakeChildProcess extends EventEmitter {
 
 let fakeProcess: FakeChildProcess
 
-const mockSpawn = vi.fn()
+const mockSpawn = vi.hoisted(() => vi.fn())
 
 vi.mock('child_process', () => ({
   spawn: mockSpawn,
