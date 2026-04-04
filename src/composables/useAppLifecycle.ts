@@ -1,5 +1,4 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import type { Ref } from 'vue'
 import type { IndexingProgress, LanguageServerStatus } from '@/types/intelligence'
 import { getIntelligenceManager } from '@/services/lsp/IntelligenceManager'
 import type { useIntelligenceStore } from '@/stores/intelligence'
