@@ -9,6 +9,7 @@
 
 use dashmap::DashMap;
 use logos_core::{Position, Range, SymbolKind};
+use logos_semantic::type_infer::{Type, TypeContext};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -607,6 +608,8 @@ pub struct ProjectIndex {
     pub type_hierarchy: Arc<TypeHierarchy>,
     /// Dependency graph
     pub dependencies: Arc<DependencyGraph>,
+    /// Per-file type contexts built from symbol type_info during indexing
+    pub type_contexts: Arc<DashMap<String, TypeContext>>,
 }
 
 impl ProjectIndex {
@@ -616,6 +619,7 @@ impl ProjectIndex {
             call_graph: Arc::new(CallGraph::new()),
             type_hierarchy: Arc::new(TypeHierarchy::new()),
             dependencies: Arc::new(DependencyGraph::new()),
+            type_contexts: Arc::new(DashMap::new()),
         }
     }
 
@@ -624,6 +628,15 @@ impl ProjectIndex {
         self.symbols.remove_file(uri);
         self.call_graph.remove_file(uri);
         self.dependencies.remove_file(&PathBuf::from(uri));
+        self.type_contexts.remove(uri);
+    }
+
+    /// Look up the inferred type of a symbol name in the given file.
+    /// Returns None if no type information is available.
+    pub fn get_type_for_symbol(&self, uri: &str, name: &str) -> Option<Type> {
+        self.type_contexts
+            .get(uri)
+            .and_then(|ctx| ctx.get(name).cloned())
     }
 }
 

@@ -4,22 +4,9 @@
 
 import { defineStore } from 'pinia'
 import type { GitState } from '@/types'
+import { debounce } from '@/utils'
 import { useNotificationStore } from './notification'
 import { useBottomPanelStore } from './bottomPanel'
-
-// 防抖函数
-function debounce<T extends (...args: any[]) => any>(
-  func: T,
-  wait: number
-): (...args: Parameters<T>) => void {
-  let timeout: ReturnType<typeof setTimeout> | null = null
-  return function (this: any, ...args: Parameters<T>) {
-    if (timeout) clearTimeout(timeout)
-    timeout = setTimeout(() => {
-      func.apply(this, args)
-    }, wait)
-  }
-}
 
 // 防抖刷新函数存储（在 store 外部）
 let debouncedRefresh: ((repoPath: string) => void) | null = null
@@ -27,8 +14,9 @@ let debouncedRefresh: ((repoPath: string) => void) | null = null
 // 初始化防抖刷新函数（延迟初始化，避免循环依赖）
 function initDebouncedRefresh(store: ReturnType<typeof useGitStore>) {
   if (!debouncedRefresh) {
-    debouncedRefresh = debounce((repoPath: string) => {
-      store.refresh(repoPath, true)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    debouncedRefresh = debounce((...args: any[]) => {
+      store.refresh(args[0] as string, true)
     }, 500) // 500ms 防抖
   }
 }

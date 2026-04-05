@@ -314,4 +314,34 @@ export function registerGitLabHandlers() {
 
     return response.text()
   })
+
+  // ============ Merge Requests ============
+
+  // 列出 Merge Requests
+  ipcMain.handle('gitlab:listMergeRequests', async (
+    _event,
+    repoPath: string,
+    baseUrl: string,
+    token?: string,
+    state: 'opened' | 'closed' | 'merged' | 'all' = 'opened',
+    perPage: number = 50
+  ) => {
+    const projectInfo = await getGitLabProjectInfo(repoPath, baseUrl)
+    if (!projectInfo) {
+      throw new Error('Cannot determine GitLab project from remote URL')
+    }
+
+    const resolvedToken = getToken(token)
+    if (!resolvedToken) {
+      throw new Error('GitLab token not found. Please configure it in settings.')
+    }
+
+    const encodedPath = encodeURIComponent(projectInfo.projectPath)
+    const stateParam = state === 'all' ? '' : `&state=${state}`
+    return gitlabRequest<any[]>(
+      baseUrl,
+      `/projects/${encodedPath}/merge_requests?per_page=${perPage}${stateParam}`,
+      resolvedToken
+    )
+  })
 }

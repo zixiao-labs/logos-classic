@@ -192,6 +192,14 @@ fn try_smart_hover(state: &State, uri: &str, line: u32, col: u32) -> Option<Valu
                         .unwrap_or("void");
                     hover_text.push_str(&format!("\n\n```\nfn({}) -> {}\n```", params.join(", "), ret));
                 }
+            } else {
+                // Fallback: check per-file TypeContext for inferred type
+                if let Some(inferred_type) = index.get_type_for_symbol(uri, &sym.name) {
+                    let type_str = format!("{:?}", inferred_type);
+                    if type_str != "Unknown" {
+                        hover_text.push_str(&format!("\n\nInferred type: `{}`", type_str));
+                    }
+                }
             }
 
             if let Some(ref doc) = sym.documentation {

@@ -1815,7 +1815,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
       labels?: string[],
       token?: string
     ): Promise<any> =>
-      ipcRenderer.invoke('github:createIssue', repoPath, title, body, labels, token)
+      ipcRenderer.invoke('github:createIssue', repoPath, title, body, labels, token),
+
+    // ============ PR Comments ============
+    listPRComments: (
+      repoPath: string,
+      prNumber: number,
+      token?: string
+    ): Promise<any[]> =>
+      ipcRenderer.invoke('github:listPRComments', repoPath, prNumber, token),
+
+    createPRComment: (
+      repoPath: string,
+      prNumber: number,
+      body: string,
+      token?: string
+    ): Promise<any> =>
+      ipcRenderer.invoke('github:createPRComment', repoPath, prNumber, body, token)
   },
 
   // ============ GitLab CI ============
@@ -1877,7 +1893,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
       jobId: number,
       token?: string
     ): Promise<string> =>
-      ipcRenderer.invoke('gitlab:getJobLog', repoPath, baseUrl, jobId, token)
+      ipcRenderer.invoke('gitlab:getJobLog', repoPath, baseUrl, jobId, token),
+
+    // ============ Merge Requests ============
+    listMergeRequests: (
+      repoPath: string,
+      baseUrl: string,
+      token?: string,
+      state?: 'opened' | 'closed' | 'merged' | 'all',
+      perPage?: number
+    ): Promise<any[]> =>
+      ipcRenderer.invoke('gitlab:listMergeRequests', repoPath, baseUrl, token, state, perPage)
+  },
+
+  // ============ Package Manager ============
+  pkg: {
+    scanDependencies: (projectRoot: string): Promise<any[]> =>
+      ipcRenderer.invoke('pkg:scanDependencies', projectRoot),
+    updateDependency: (projectRoot: string, packageName: string): Promise<void> =>
+      ipcRenderer.invoke('pkg:updateDependency', projectRoot, packageName),
+    updateAll: (projectRoot: string): Promise<void> =>
+      ipcRenderer.invoke('pkg:updateAll', projectRoot)
   },
 
   // ============ Commit Analysis ============
@@ -3456,6 +3492,8 @@ declare global {
         createPR: (repoPath: string, title: string, body: string, head: string, base: string, token?: string) => Promise<any>
         listIssues: (repoPath: string, token?: string, state?: 'open' | 'closed' | 'all', perPage?: number) => Promise<any[]>
         createIssue: (repoPath: string, title: string, body: string, labels?: string[], token?: string) => Promise<any>
+        listPRComments: (repoPath: string, prNumber: number, token?: string) => Promise<any[]>
+        createPRComment: (repoPath: string, prNumber: number, body: string, token?: string) => Promise<any>
       }
 
       // GitLab CI
@@ -3473,6 +3511,14 @@ declare global {
         cancelPipeline: (repoPath: string, baseUrl: string, pipelineId: number, token?: string) => Promise<any>
         retryPipeline: (repoPath: string, baseUrl: string, pipelineId: number, token?: string) => Promise<any>
         getJobLog: (repoPath: string, baseUrl: string, jobId: number, token?: string) => Promise<string>
+        listMergeRequests: (repoPath: string, baseUrl: string, token?: string, state?: 'open' | 'closed' | 'all', perPage?: number) => Promise<any[]>
+      }
+
+      // Package Manager
+      pkg: {
+        scanDependencies: (projectRoot: string) => Promise<any[]>
+        updateDependency: (projectRoot: string, packageName: string) => Promise<void>
+        updateAll: (projectRoot: string) => Promise<void>
       }
 
       // Commit Analysis

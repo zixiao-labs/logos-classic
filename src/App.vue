@@ -33,14 +33,15 @@ import { DebugSidebarPanel, FloatingDebugToolbar } from '@/components/Debug'
 import { RemoteExplorer } from '@/components/Remote'
 import { IntelligenceModeIndicator } from '@/components/StatusBar'
 import { GitOperationIndicator } from '@/components/StatusBar'
-import type { IndexingProgress, LanguageServerStatus } from '@/types/intelligence'
-import { getIntelligenceManager } from '@/services/lsp/IntelligenceManager'
 import { useExtensionUiStore } from '@/stores/extensionUi'
 import { useExtensionPanelsStore } from '@/stores/extensionPanels'
 import { useExtensionStatusBarStore } from '@/stores/extensionStatusBar'
 import { useProblemsStore } from '@/stores/problems'
+import { useGitGraphStore } from '@/stores/gitGraph'
 import { createAppCommands } from '@/config/commands'
 import * as monaco from 'monaco-editor'
+import { useAppShortcuts } from '@/composables/useAppShortcuts'
+import { useAppLifecycle } from '@/composables/useAppLifecycle'
 
 // 导入 MDUI 图标
 import '@mdui/icons/folder.js'
@@ -84,6 +85,7 @@ const notificationStore = useNotificationStore()
 const remoteStore = useRemoteStore()
 const debugStore = useDebugStore()
 const updateStore = useUpdateStore()
+const gitGraphStore = useGitGraphStore()
 
 const commandPaletteRef = ref<InstanceType<typeof CommandPalette> | null>(null)
 const commandCenterRef = ref<HTMLElement | null>(null)
@@ -99,24 +101,8 @@ const recentCommands = computed<Command[]>(() => {
     .filter((command): command is Command => command != null)
 })
 
-// 索引进度状态
-const indexingProgress = ref<IndexingProgress | null>(null)
-let unsubscribeProgress: (() => void) | null = null
-let unsubscribeServerStatus: (() => void) | null = null
-let indexingCompleteTimer: ReturnType<typeof setTimeout> | null = null
-const indexingJustCompleted = ref(false)
-
-// LSP 服务器状态
-const lspServers = ref<LanguageServerStatus[]>([])
-
-/** 是否应显示索引进度（索引中 + 完成后保留 3 秒） */
-const showIndexingStatus = computed(() => {
-  if (!indexingProgress.value) return false
-  const phase = indexingProgress.value.phase
-  if (phase === 'scanning' || phase === 'parsing' || phase === 'indexing') return true
-  if (phase === 'ready' && indexingJustCompleted.value) return true
-  return false
-})
+// 索引进度与 LSP 服务器状态（由 useAppLifecycle 管理）
+const { indexingProgress, showIndexingStatus, lspServers } = useAppLifecycle({ intelligenceStore })
 
 let problemsSubscription: monaco.IDisposable | null = null
 let problemsRefreshTimer: ReturnType<typeof setTimeout> | null = null
@@ -124,109 +110,6 @@ let hdrCleanup: (() => void) | null = null
 
 // 反馈对话框引用
 const feedbackDialogRef = ref<InstanceType<typeof FeedbackReportDialog> | null>(null)
-
-// 处理反馈快捷键 (Ctrl + Alt + Shift + F)
-const handleFeedbackShortcut = (event: KeyboardEvent) => {
-  if (event.ctrlKey && event.altKey && event.shiftKey && event.key.toLowerCase() === 'f') {
-    event.preventDefault()
-    feedbackDialogRef.value?.open()
-  }
-}
-
-// 处理智能模式快捷键
-// Ctrl + Alt + I/M: Smart Mode
-const handleIntelligenceModeShortcut = async (event: KeyboardEvent) => {
-  if (!event.ctrlKey || !event.altKey || event.shiftKey) return
-
-  const key = event.key.toLowerCase()
-
-  if (key === 'i' || key === 'm') {
-    event.preventDefault()
-    await intelligenceStore.setMode('smart')
-  }
-}
-
-// VS Code 风格的全局快捷键
-// Cmd/Ctrl + B: 切换侧边栏
-// Cmd/Ctrl + J: 切换底部面板
-// Ctrl + `: 切换终端
-// Cmd/Ctrl + Shift + E/F/G/D/X: 资源管理器/搜索/源码管理/调试/扩展
-// Cmd/Ctrl + Shift + M/U: 问题/输出 面板
-const handleWorkbenchShortcuts = (event: KeyboardEvent) => {
-  const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0
-  const primaryKey = isMac ? event.metaKey : event.ctrlKey
-  const key = event.key.toLowerCase()
-  const isBackquote = event.code === 'Backquote' || event.key === '`'
-
-  if (event.ctrlKey && isBackquote) {
-    event.preventDefault()
-    toggleTerminalPanel()
-    return
-  }
-
-  if (!primaryKey) return
-
-  if (!event.shiftKey) {
-    if (key === 'b') {
-      event.preventDefault()
-      sidebarOpen.value = !sidebarOpen.value
-      return
-    }
-    if (key === 'j') {
-      event.preventDefault()
-      bottomPanelStore.togglePanel()
-      return
-    }
-    if (key === 'p') {
-      event.preventDefault()
-      openQuickOpen()
-      return
-    }
-    return
-  }
-
-  switch (key) {
-    case 'p':
-      event.preventDefault()
-      openCommandPalette()
-      break
-    case 'e':
-      event.preventDefault()
-      activeSidebarPanel.value = 'explorer'
-      sidebarOpen.value = true
-      break
-    case 'f':
-      event.preventDefault()
-      activeSidebarPanel.value = 'search'
-      sidebarOpen.value = true
-      break
-    case 'g':
-      event.preventDefault()
-      activeSidebarPanel.value = 'git'
-      sidebarOpen.value = true
-      break
-    case 'd':
-      event.preventDefault()
-      activeSidebarPanel.value = 'debug'
-      sidebarOpen.value = true
-      break
-    case 'x':
-      event.preventDefault()
-      activeSidebarPanel.value = 'extensions'
-      sidebarOpen.value = true
-      break
-    case 'm':
-      event.preventDefault()
-      bottomPanelStore.setActiveTab('problems')
-      break
-    case 'u':
-      event.preventDefault()
-      bottomPanelStore.setActiveTab('output')
-      break
-    default:
-      break
-  }
-}
 
 // UI 状态
 const sidebarOpen = ref(true)
@@ -248,6 +131,14 @@ const handleExtensionShowCommands = () => {
 
 const handleExtensionQuickOpen = () => {
   openQuickOpen()
+}
+
+const handleRevealInGitGraph = (event: Event) => {
+  const hash = (event as CustomEvent<{ hash: string }>).detail?.hash
+  if (!hash) return
+  gitGraphStore.selectCommit(hash)
+  activeSidebarPanel.value = 'git'
+  sidebarOpen.value = true
 }
 
 // 导航项 (移除终端，改为底部面板)
@@ -277,6 +168,18 @@ const openCommandPalette = () => {
 const openQuickOpen = () => {
   commandPaletteRef.value?.open('quickOpen')
 }
+
+// 注册键盘快捷键（由 useAppShortcuts 管理 addEventListener/removeEventListener）
+useAppShortcuts({
+  intelligenceStore,
+  bottomPanelStore,
+  feedbackDialogRef,
+  activeSidebarPanel,
+  sidebarOpen,
+  openCommandPalette,
+  openQuickOpen,
+  toggleTerminalPanel,
+})
 
 const scheduleProblemsRefresh = () => {
   if (problemsRefreshTimer) {
@@ -537,17 +440,12 @@ const switchPanel = (panel: string) => {
 }
 
 onMounted(async () => {
-  // 注册反馈快捷键监听器
-  window.addEventListener('keydown', handleFeedbackShortcut)
-  // 注册智能模式切换快捷键监听器
-  window.addEventListener('keydown', handleIntelligenceModeShortcut)
-  // 注册 VS Code 风格快捷键监听器
-  window.addEventListener('keydown', handleWorkbenchShortcuts)
   document.addEventListener('click', handleCommandCenterOutsideClick)
   window.addEventListener('extensions:open-scm', handleExtensionOpenScm)
   window.addEventListener('extensions:open-settings', handleExtensionOpenSettings)
   window.addEventListener('extensions:show-commands', handleExtensionShowCommands)
   window.addEventListener('extensions:quick-open', handleExtensionQuickOpen)
+  window.addEventListener('logos:revealInGitGraph', handleRevealInGitGraph)
   // 监听问题变化
   problemsStore.refreshFromMonaco()
   problemsSubscription = monaco.editor.onDidChangeMarkers(() => {
@@ -594,55 +492,6 @@ onMounted(async () => {
 
     // Initialize update store
     await updateStore.init()
-
-    // 订阅索引进度
-    unsubscribeProgress = window.electronAPI.intelligence.onIndexingProgress((progress) => {
-      indexingProgress.value = progress
-      // 同步到 intelligence store
-      intelligenceStore.setIndexingProgress(progress)
-
-      // 索引完成后保留显示 3 秒
-      if (progress.phase === 'ready') {
-        indexingJustCompleted.value = true
-        if (indexingCompleteTimer) clearTimeout(indexingCompleteTimer)
-        indexingCompleteTimer = setTimeout(() => {
-          indexingJustCompleted.value = false
-        }, 3000)
-
-        // 索引完成后刷新所有打开文件的诊断，消除索引前的误报
-        getIntelligenceManager().refreshAllOpenDiagnostics().catch(error => {
-          console.warn('[App] Failed to refresh diagnostics after indexing:', error)
-        })
-      } else if (progress.phase !== 'idle') {
-        // 索引重新开始时取消延迟隐藏
-        indexingJustCompleted.value = false
-        if (indexingCompleteTimer) {
-          clearTimeout(indexingCompleteTimer)
-          indexingCompleteTimer = null
-        }
-      }
-    })
-
-    // 获取初始服务状态
-    try {
-      const serviceStatus = await window.electronAPI.intelligence.getServiceStatus()
-      lspServers.value = serviceStatus.servers
-      // 同步到 intelligence store
-      serviceStatus.servers.forEach(s => intelligenceStore.updateServerStatus(s))
-    } catch {
-      // 忽略初始化错误
-    }
-
-    // 订阅 LSP 服务器状态变化
-    unsubscribeServerStatus = window.electronAPI.intelligence.onServerStatusChange((status) => {
-      const idx = lspServers.value.findIndex(s => s.language === status.language)
-      if (idx >= 0) {
-        lspServers.value[idx] = status
-      } else {
-        lspServers.value.push(status)
-      }
-      intelligenceStore.updateServerStatus(status)
-    })
   }
 })
 
@@ -676,17 +525,12 @@ watch(() => debugStore.currentFrame, (frame) => {
 })
 
 onUnmounted(() => {
-  // 移除反馈快捷键监听器
-  window.removeEventListener('keydown', handleFeedbackShortcut)
-  // 移除智能模式切换快捷键监听器
-  window.removeEventListener('keydown', handleIntelligenceModeShortcut)
-  // 移除 VS Code 风格快捷键监听器
-  window.removeEventListener('keydown', handleWorkbenchShortcuts)
   document.removeEventListener('click', handleCommandCenterOutsideClick)
   window.removeEventListener('extensions:open-scm', handleExtensionOpenScm)
   window.removeEventListener('extensions:open-settings', handleExtensionOpenSettings)
   window.removeEventListener('extensions:show-commands', handleExtensionShowCommands)
   window.removeEventListener('extensions:quick-open', handleExtensionQuickOpen)
+  window.removeEventListener('logos:revealInGitGraph', handleRevealInGitGraph)
 
   if (problemsSubscription) {
     problemsSubscription.dispose()
@@ -699,16 +543,6 @@ onUnmounted(() => {
   if (hdrCleanup) {
     hdrCleanup()
     hdrCleanup = null
-  }
-
-  if (unsubscribeProgress) {
-    unsubscribeProgress()
-  }
-  if (unsubscribeServerStatus) {
-    unsubscribeServerStatus()
-  }
-  if (indexingCompleteTimer) {
-    clearTimeout(indexingCompleteTimer)
   }
 })
 </script>

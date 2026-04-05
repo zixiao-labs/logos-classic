@@ -198,3 +198,13 @@ export function joinPath(...parts: string[]): string {
     .filter(Boolean)
     .join('/')
 }
+
+/**
+ * 安全地从 unknown 类型的 catch 值提取错误消息
+ * @param error catch 块中捕获的值
+ * @returns 错误消息字符串
+ */
+export function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message
+  return String(error)
+}

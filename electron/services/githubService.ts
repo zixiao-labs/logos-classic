@@ -563,4 +563,37 @@ export function registerGitHubHandlers() {
 
     return response
   })
+
+  // ============ PR Comments ============
+
+  // 列出 PR 评论（Issue Comments + Review Comments）
+  ipcMain.handle('github:listPRComments', async (
+    _event,
+    repoPath: string,
+    prNumber: number,
+    token?: string
+  ) => {
+    const { repoBase, request } = await createGitHubClient(repoPath, token)
+    const [issueComments, reviewComments] = await Promise.all([
+      request<any[]>(`${repoBase}/issues/${prNumber}/comments?per_page=100`),
+      request<any[]>(`${repoBase}/pulls/${prNumber}/comments?per_page=100`),
+    ])
+    return [...issueComments, ...reviewComments]
+  })
+
+  // 创建 PR 评论（Issue Comment）
+  ipcMain.handle('github:createPRComment', async (
+    _event,
+    repoPath: string,
+    prNumber: number,
+    body: string,
+    token?: string
+  ) => {
+    const { repoBase, request } = await createGitHubClient(repoPath, token)
+    return request<any>(
+      `${repoBase}/issues/${prNumber}/comments`,
+      'POST',
+      { body }
+    )
+  })
 }
