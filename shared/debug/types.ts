@@ -333,6 +333,30 @@ export interface AdapterInstallInstructions {
   url?: string
 }
 
+// ============================================================
+// Built-in Adapter Types
+// ============================================================
+
+/** Identifiers for adapters that Logos can auto-download */
+export type BuiltinAdapterId = 'js-debug' | 'debugpy'
+
+/** Status of a built-in adapter */
+export interface BuiltinAdapterStatus {
+  id: BuiltinAdapterId
+  displayName: string
+  installed: boolean
+  version: string | null
+  /** Adapter types served by this builtin */
+  adapterTypes: DebuggerType[]
+}
+
+/** Progress event emitted while downloading/installing a built-in adapter */
+export interface AdapterDownloadProgress {
+  adapterId: BuiltinAdapterId
+  phase: 'checking' | 'downloading' | 'installing' | 'verifying' | 'ready' | 'error'
+  message: string
+}
+
 /** Stopped event data payload */
 export interface StoppedEventData {
   sessionId: string
