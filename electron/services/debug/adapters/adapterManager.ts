@@ -6,10 +6,12 @@ import * as fs from 'fs'
 import * as os from 'os'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
+import { BrowserWindow } from 'electron'
 import { StdioTransport } from '../transports/stdioTransport'
 import { SocketTransport } from '../transports/socketTransport'
 import { SSHTransport } from '../transports/sshTransport'
 import type { ITransport, StdioTransportOptions, SocketTransportOptions, SSHTransportOptions } from '../transports/types'
+import { createBuiltinTransport, isBuiltinAdapterType } from './builtinAdapterManager'
 import {
   BUILTIN_ADAPTERS,
   getVSCodeExtensionPaths,
@@ -79,6 +81,16 @@ export class AdapterManager {
   private cachedAvailability: Map<AdapterType, boolean> = new Map()
   /** Cache of workspace folder → resolved venv Python path (or null if none found). */
   private venvPythonCache: Map<string, string | null> = new Map()
+  /** Getter for the main window, used to send adapter download progress to the renderer. */
+  private getMainWindow: (() => BrowserWindow | null) | null = null
+
+  /**
+   * Set the main window getter so adapter downloads can report progress.
+   * Called once from main.ts during service initialization.
+   */
+  setMainWindowGetter(getter: () => BrowserWindow | null): void {
+    this.getMainWindow = getter
+  }
 
   /**
    * Resolve the path to a debug adapter binary
@@ -155,11 +167,30 @@ export class AdapterManager {
           }
           return new StdioTransport(options)
         } catch {
-          // debugpy not available in this venv, fall through to global resolution
+          // debugpy not available in this venv, fall through to builtin / global resolution
         }
       }
     }
 
+    // 3. Try built-in adapters (js-debug, debugpy) — auto-downloads on first use.
+    //    This runs before the VS Code extension path fallback so that Logos works
+    //    out-of-the-box without requiring VS Code to be installed.
+    if (isBuiltinAdapterType(type)) {
+      try {
+        const builtinTransport = await createBuiltinTransport(
+          type,
+          workspaceFolder,
+          config,
+          this.getMainWindow ?? undefined
+        )
+        if (builtinTransport) return builtinTransport
+      } catch (builtinErr) {
+        console.warn(`[adapter-manager] Builtin adapter for '${type}' failed:`, builtinErr)
+        // Fall through to registry-based resolution
+      }
+    }
+
+    // 4. Fall back to adapter registry (VS Code extension paths on disk, system PATH, etc.)
     const resolved = await this.resolveAdapter(type)
     if (!resolved) {
       throw new Error(`Debug adapter '${type}' not found. Please install the required debugger.`)
