@@ -8,9 +8,7 @@ import { BrowserWindow } from 'electron'
 import { ChildProcess, spawn } from 'child_process'
 import * as crypto from 'crypto'
 import { DAPClient } from './DAPClient'
-import { SocketTransport } from './transports/socketTransport'
 import { getAdapterManager } from './adapters'
-import { ensureJsDebugServer, launchJsDebugServer } from './adapters/jsDebugManager'
 import type { AdapterType, AdapterInfo, DetectedDebugger } from './adapters'
 import { ConfigurationManager } from './configurationManager'
 import { BreakpointManager } from './breakpointManager'
@@ -703,6 +701,7 @@ export class DebugService extends EventEmitter {
 
   private async startDebugAdapter(config: DebugConfig, workspaceFolder: string): Promise<{ client: DAPClient; process?: ChildProcess }> {
     const adapterManager = getAdapterManager()
+    adapterManager.setMainWindowGetter(this.getMainWindow)
     const adapterType = config.type as AdapterType
 
     // Check for remote debugging configuration
@@ -728,24 +727,15 @@ export class DebugService extends EventEmitter {
       return { client }
     }
 
-    // Try to create transport via AdapterManager
-    try {
-      const transport = await adapterManager.createTransport(adapterType, workspaceFolder, config as Record<string, unknown>)
-      const client = new DAPClient(transport)
-      await client.start()
-      return { client }
-    } catch (err) {
-      // Fallback for Node.js and Chrome: use standalone js-debug DAP server
-      if (config.type === 'node' || config.type === 'chrome') {
-        const serverPath = await ensureJsDebugServer()
-        const { port, serverProcess } = await launchJsDebugServer(serverPath)
-        const transport = new SocketTransport({ host: '127.0.0.1', port })
-        const client = new DAPClient(transport)
-        await client.start()
-        return { client, process: serverProcess }
-      }
-      throw err
-    }
+    // Create transport via AdapterManager — resolution chain:
+    //   1. Extension Host resolver (user-installed extensions)
+    //   2. Venv Python (workspace-specific debugpy)
+    //   3. Built-in adapters (js-debug, debugpy — auto-downloaded)
+    //   4. Registry fallback (VS Code extension paths on disk, system PATH, pip, npm)
+    const transport = await adapterManager.createTransport(adapterType, workspaceFolder, config as Record<string, unknown>)
+    const client = new DAPClient(transport)
+    await client.start()
+    return { client }
   }
 
   private setupClientEventHandlers(sessionId: string, client: DAPClient): void {

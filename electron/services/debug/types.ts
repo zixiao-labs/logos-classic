@@ -38,7 +38,10 @@ export type {
   DataBreakpointAccessType,
   DataBreakpointInfoResult,
   DataBreakpoint,
-  AdapterInstallInstructions
+  AdapterInstallInstructions,
+  BuiltinAdapterId,
+  BuiltinAdapterStatus,
+  AdapterDownloadProgress
 } from '@shared/debug/types'
 
 import type { DebugSessionInfo } from '@shared/debug/types'

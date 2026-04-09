@@ -857,6 +857,25 @@ interface AdapterInfo {
   description?: string
 }
 
+/** 内置适配器 ID */
+type BuiltinAdapterId = 'js-debug' | 'debugpy'
+
+/** 内置适配器状态 */
+interface BuiltinAdapterStatus {
+  id: BuiltinAdapterId
+  displayName: string
+  installed: boolean
+  version: string | null
+  adapterTypes: AdapterType[]
+}
+
+/** 适配器下载进度 */
+interface AdapterDownloadProgress {
+  adapterId: BuiltinAdapterId
+  phase: 'checking' | 'downloading' | 'installing' | 'verifying' | 'ready' | 'error'
+  message: string
+}
+
 /** 检测到的调试器 */
 interface DetectedDebugger {
   type: AdapterType
@@ -2395,6 +2414,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ): Promise<{ success: boolean; data?: AdapterInstallInstructions; error?: string }> =>
       ipcRenderer.invoke('debug:getInstallInstructions', type),
 
+    // 内置适配器管理
+    getBuiltinAdapterStatuses: (): Promise<{ success: boolean; data?: BuiltinAdapterStatus[]; error?: string }> =>
+      ipcRenderer.invoke('debug:getBuiltinAdapterStatuses'),
+
+    removeBuiltinAdapter: (
+      id: BuiltinAdapterId
+    ): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('debug:removeBuiltinAdapter', id),
+
     // 事件监听
     onSessionCreated: (callback: (session: DebugSession) => void) => {
       const handler = (_: Electron.IpcRendererEvent, session: DebugSession) => callback(session)
@@ -2490,6 +2518,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       const handler = (_: Electron.IpcRendererEvent, data: { sessionId: string; terminalId: string; title: string }) => callback(data)
       ipcRenderer.on('debug:runInTerminal', handler)
       return () => ipcRenderer.removeListener('debug:runInTerminal', handler)
+    },
+
+    onAdapterDownloadProgress: (callback: (progress: AdapterDownloadProgress) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, progress: AdapterDownloadProgress) => callback(progress)
+      ipcRenderer.on('debug:adapterDownloadProgress', handler)
+      return () => ipcRenderer.removeListener('debug:adapterDownloadProgress', handler)
     }
   },
 
@@ -3802,6 +3836,13 @@ declare global {
         getAvailableAdapters: () => Promise<{ success: boolean; data?: AdapterInfo[]; error?: string }>
         getInstalledAdapters: () => Promise<{ success: boolean; data?: AdapterInfo[]; error?: string }>
         detectDebuggers: (workspaceFolder: string) => Promise<{ success: boolean; data?: DetectedDebugger[]; error?: string }>
+
+        // 内置适配器管理
+        getBuiltinAdapterStatuses: () => Promise<{ success: boolean; data?: BuiltinAdapterStatus[]; error?: string }>
+        removeBuiltinAdapter: (id: BuiltinAdapterId) => Promise<{ success: boolean; error?: string }>
+
+        // 适配器下载进度
+        onAdapterDownloadProgress: (callback: (progress: AdapterDownloadProgress) => void) => () => void
       }
 
       // 自动更新

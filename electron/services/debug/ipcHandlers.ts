@@ -4,6 +4,8 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import { getDebugService, cleanupDebugService } from './debugService'
 import { getAdapterManager } from './adapters/adapterManager'
+import { getBuiltinAdapterStatuses, removeBuiltinAdapter } from './adapters/builtinAdapterManager'
+import type { BuiltinAdapterId } from './adapters/builtinAdapterManager'
 import type { DebugConfig, DataBreakpointAccessType } from './types'
 
 export function registerDebugHandlers(getMainWindow: () => BrowserWindow | null): void {
@@ -481,6 +483,26 @@ export function registerDebugHandlers(getMainWindow: () => BrowserWindow | null)
       const adapterManager = getAdapterManager()
       const instructions = adapterManager.getInstallInstructions(type)
       return { success: true, data: instructions }
+    } catch (error) {
+      return { success: false, error: (error as Error).message }
+    }
+  })
+
+  // ============ Built-in Adapter Management ============
+
+  ipcMain.handle('debug:getBuiltinAdapterStatuses', async () => {
+    try {
+      const statuses = await getBuiltinAdapterStatuses()
+      return { success: true, data: statuses }
+    } catch (error) {
+      return { success: false, error: (error as Error).message }
+    }
+  })
+
+  ipcMain.handle('debug:removeBuiltinAdapter', async (_, id: BuiltinAdapterId) => {
+    try {
+      await removeBuiltinAdapter(id)
+      return { success: true }
     } catch (error) {
       return { success: false, error: (error as Error).message }
     }
