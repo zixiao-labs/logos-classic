@@ -121,21 +121,8 @@ export async function unstageAll(repoPath: string): Promise<void> {
 }
 
 export async function commit(repoPath: string, message: string): Promise<void> {
-  return repoManager.withRepo(repoPath, async (repo) => {
-    const sig = Signature._default(repo)
-    const head = repo.head()
-    const parents = head ? [head.oid] : []
-
-    // Write the current index as a tree
-    // We need to use CLI for this since thunderbringer doesn't expose repo.index()
-    // Use git commit which handles all of this atomically
-    const escapedMessage = message.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-    await execGit(repoPath, `commit -m "${escapedMessage}"`)
-
-    // Suppress unused variable warnings
-    void sig
-    void parents
-  })
+  const escapedMessage = message.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  await execGit(repoPath, `commit -m "${escapedMessage}"`)
 }
 
 export async function discard(repoPath: string, filePath: string): Promise<void> {
