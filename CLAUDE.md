@@ -57,7 +57,9 @@ electron/                     # Main process
     rpc-protocol.ts           # Host↔renderer RPC
     vscode-api-stub.ts        # VS Code API compatibility shim
     vscode.ts                 # vscode module emulation
+  ipc/                        # Domain-specific IPC handlers (13 files)
   services/                   # Backend services (see below)
+  types/                      # Electron-side type definitions
 
 src/                          # Renderer process (Vue 3)
   components/                 # UI components by feature area
@@ -90,21 +92,26 @@ src/                          # Renderer process (Vue 3)
     lsp/                      # CapabilityRouter, DiagnosticsManager, IntelligenceManager, providers
     monaco/                   # Monaco language config
   stores/                     # Pinia stores (33 files)
+  types/                      # TypeScript type definitions (21 files)
   views/                      # Route views (9 views)
   router/                     # Vue Router (hash history)
   i18n/                       # Internationalization (zh-CN, en-US)
+  config/                     # App command definitions
   utils/                      # Utility functions
 
 shared/                       # Types shared between main & renderer
   debug/                      # Inlined DAP types, shared debug interfaces
 
 logos-lang/                   # Rust workspace (7 crates)
-tests/unit/                   # Vitest tests
+tests/unit/                   # Vitest tests (~31 test files)
   components/                 # Component tests
   extension-host/             # Extension host tests
-  services/                   # Service tests
+  services/                   # Service tests (including debug/)
   stores/                     # Store tests
 scripts/                      # Build & maintenance scripts
+docs/                         # Design docs, architecture plans, feature specs
+packaging/                    # Platform-specific packaging (aur/, homebrew/, windows/)
+patches/                      # npm patch-package patches
 ```
 
 ### IPC Communication
@@ -113,6 +120,8 @@ All renderer-to-main communication goes through `window.electronAPI`:
 - `window.electronAPI.fileSystem.*`, `window.electronAPI.git.*`, `window.electronAPI.terminal.*`, etc.
 
 Each backend service registers its own IPC handlers in `electron/main.ts` via `register*Handlers()` functions. The preload script defines the typed bridge interface.
+
+Domain-specific IPC handlers live in `electron/ipc/` (13 files): `core`, `daemon`, `debug`, `extensions`, `fileSystem`, `git`, `github`, `gitlab`, `intelligence`, `memory`, `pkg`, `remote`, `terminal`.
 
 ### Backend Services (`electron/services/`)
 
