@@ -98,7 +98,7 @@
     "vue-tsc": "^2.0.7"
   },
   "build": {
-    "appId": "io.zixiao.logos",
+    "appId": "com.zixiaolabs.logos",
     "productName": "Logos",
     "publish": [
       {
@@ -112,7 +112,9 @@
     },
     "files": [
       "dist/**/*",
-      "dist-electron/**/*"
+      "dist-electron/**/*",
+      "!node_modules/thunderbringer/deps/libgit2/tests/**/*",
+      "!node_modules/thunderbringer/deps/libgit2/.git/**/*"
     ],
     "extraResources": [
       {
@@ -124,6 +126,11 @@
     "mac": {
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
+      "signIgnore": [
+        "node_modules/thunderbringer/deps/libgit2/tests",
+        "node_modules/thunderbringer/deps/libgit2/tests/resources",
+        "libgit2/tests"
+      ],
       "extraResources": [
         {
           "from": "logos-lang/target/release/logos-daemon",
