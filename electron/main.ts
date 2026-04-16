@@ -131,8 +131,9 @@ function createWindow() {
     minWidth: 800,
     minHeight: 600,
     title: 'logos',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    trafficLightPosition: { x: 10, y: 10 },
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    titleBarOverlay: process.platform !== 'darwin' ? false : undefined,
+    trafficLightPosition: { x: 10, y: 4 },
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -161,6 +162,14 @@ function createWindow() {
   } else {
     mainWindow.loadFile(join(__dirname, '../dist/index.html'))
   }
+
+  // 监听窗口最大化/还原事件，通知渲染进程
+  mainWindow.on('maximize', () => {
+    mainWindow?.webContents.send('window:maximizeChange', true)
+  })
+  mainWindow.on('unmaximize', () => {
+    mainWindow?.webContents.send('window:maximizeChange', false)
+  })
 
   mainWindow.on('closed', () => {
     mainWindow = null
@@ -203,6 +212,10 @@ function registerAllHandlers() {
 
   ipcMain.on('window:close', () => {
     mainWindow?.close()
+  })
+
+  ipcMain.handle('window:isMaximized', () => {
+    return mainWindow?.isMaximized() ?? false
   })
 
   // ============ 文件系统操作 ============

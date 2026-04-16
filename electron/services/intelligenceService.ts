@@ -1123,6 +1123,16 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
     await serviceManager.closeProject(rootPath)
   })
 
+  // 重新加载项目索引
+  ipcMain.handle('intelligence:reloadProject', async (_, rootPath: string) => {
+    await serviceManager.closeProject(rootPath)
+    await serviceManager.openProject(rootPath)
+
+    // 通知 daemon 重新设置项目根目录
+    const daemon = getLanguageDaemonService(getMainWindow)
+    daemon.setProjectRoot(rootPath)
+  })
+
   // 文件同步
   ipcMain.on('intelligence:syncFile', (_, filePath: string, content: string, version: number) => {
     if (isNativeLanguage(filePath)) {

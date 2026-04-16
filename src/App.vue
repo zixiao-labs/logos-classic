@@ -25,6 +25,7 @@ import { AgentPanel } from '@/components/Agent'
 import ExtensionViewPanel from '@/components/Extensions/ExtensionViewPanel.vue'
 import TelemetryConsentDialog from '@/components/TelemetryConsentDialog.vue'
 import LSPSetupDialog from '@/components/LSPSetupDialog.vue'
+import ExternalLSPDialog from '@/components/ExternalLSPDialog.vue'
 import FeedbackReportDialog from '@/components/FeedbackReportDialog.vue'
 import NotificationContainer from '@/components/common/NotificationContainer.vue'
 import { UpdateNotificationBar } from '@/components/Update'
@@ -39,6 +40,8 @@ import { useExtensionStatusBarStore } from '@/stores/extensionStatusBar'
 import { useProblemsStore } from '@/stores/problems'
 import { useGitGraphStore } from '@/stores/gitGraph'
 import { createAppCommands } from '@/config/commands'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { MenuBar } from '@/components/MenuBar'
 import * as monaco from 'monaco-editor'
 import { useAppShortcuts } from '@/composables/useAppShortcuts'
 import { useAppLifecycle } from '@/composables/useAppLifecycle'
@@ -86,6 +89,7 @@ const remoteStore = useRemoteStore()
 const debugStore = useDebugStore()
 const updateStore = useUpdateStore()
 const gitGraphStore = useGitGraphStore()
+const workspaceStore = useWorkspaceStore()
 
 const commandPaletteRef = ref<InstanceType<typeof CommandPalette> | null>(null)
 const commandCenterRef = ref<HTMLElement | null>(null)
@@ -110,6 +114,9 @@ let hdrCleanup: (() => void) | null = null
 
 // 反馈对话框引用
 const feedbackDialogRef = ref<InstanceType<typeof FeedbackReportDialog> | null>(null)
+
+// 外部 LSP 配置对话框
+const showExternalLSPDialog = ref(false)
 
 // UI 状态
 const sidebarOpen = ref(true)
@@ -327,10 +334,13 @@ const commands = computed<Command[]>(() => {
     fileExplorerStore,
     themeStore,
     notificationStore,
+    intelligenceStore,
+    workspaceStore,
     toggleSidebar,
     toggleTerminalPanel,
     openCommandPalette,
-    openQuickOpen
+    openQuickOpen,
+    showLSPSetupDialog: () => { showExternalLSPDialog.value = true }
   })
   return baseCommands.map(command => {
     const action = command.action
@@ -342,6 +352,15 @@ const commands = computed<Command[]>(() => {
       }
     }
   })
+})
+
+// 命令 ID → action 映射，供 MenuBar 使用
+const commandMap = computed(() => {
+  const map = new Map<string, () => void>()
+  for (const cmd of commands.value) {
+    map.set(cmd.id, cmd.action)
+  }
+  return map
 })
 
 const activeExtensionContainerId = computed(() => {
@@ -549,6 +568,15 @@ onUnmounted(() => {
 
 <template>
   <div class="app-layout">
+    <!-- 自定义菜单栏 -->
+    <MenuBar
+      class="menu-bar-row"
+      :commands="commandMap"
+      :has-active-tab="() => Boolean(editorStore.activeTabId)"
+      :has-dirty-tabs="() => editorStore.dirtyTabs.length > 0"
+      :is-debugging="() => debugStore.isDebugging"
+    />
+
     <!-- 活动栏 (最左侧图标栏) -->
     <div class="activity-bar">
       <!-- 面板切换按钮 -->
@@ -890,6 +918,7 @@ onUnmounted(() => {
 
     <!-- LSP 设置对话框 (遥测同意后显示) -->
     <LSPSetupDialog />
+    <ExternalLSPDialog v-model:open="showExternalLSPDialog" />
 
     <!-- 反馈上报对话框 (Cmd/Ctrl + Shift + F 触发) -->
     <FeedbackReportDialog ref="feedbackDialogRef" />
@@ -912,21 +941,26 @@ onUnmounted(() => {
 .app-layout {
   display: grid;
   grid-template-columns: 48px auto 1fr;
-  grid-template-rows: 1fr 24px;
+  grid-template-rows: auto 1fr 24px;
   height: 100vh;
   background: var(--mdui-color-surface);
 }
 
+/* 菜单栏 */
+.menu-bar-row {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
 /* 活动栏 */
 .activity-bar {
-  grid-row: 1 / 2;
+  grid-row: 2 / 3;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   background: var(--mdui-color-surface-container);
   border-right: 1px solid var(--mdui-color-outline-variant);
   padding: 8px 0;
-  padding-top: 38px; /* macOS 窗口控制按钮空间 */
 }
 
 .activity-bar-top,
@@ -960,13 +994,12 @@ onUnmounted(() => {
 
 /* 侧边栏 */
 .sidebar {
-  grid-row: 1 / 2;
+  grid-row: 2 / 3;
   position: relative;
   background: var(--mdui-color-surface);
   border-right: 1px solid var(--mdui-color-outline-variant);
   overflow: hidden;
   transition: width 0.15s ease;
-  padding-top: 38px; /* macOS 窗口控制按钮空间 */
 }
 
 .sidebar.collapsed {
@@ -1021,11 +1054,10 @@ onUnmounted(() => {
 
 /* 主内容区 */
 .main-content {
-  grid-row: 1 / 2;
+  grid-row: 2 / 3;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: 38px; /* macOS 窗口控制按钮空间 */
 }
 
 /* 顶部命令/搜索栏 */
@@ -1321,6 +1353,7 @@ onUnmounted(() => {
 /* 状态栏 */
 .status-bar {
   grid-column: 1 / -1;
+  grid-row: 3;
   display: flex;
   justify-content: space-between;
   align-items: center;

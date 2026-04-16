@@ -4,6 +4,8 @@ import { useEditorStore } from '@/stores/editor'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
 import { useThemeStore } from '@/stores/theme'
 import { useNotificationStore } from '@/stores/notification'
+import { useIntelligenceStore } from '@/stores/intelligence'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 export interface CommandDependencies {
   router: Router
@@ -11,10 +13,13 @@ export interface CommandDependencies {
   fileExplorerStore: ReturnType<typeof useFileExplorerStore>
   themeStore: ReturnType<typeof useThemeStore>
   notificationStore: ReturnType<typeof useNotificationStore>
+  intelligenceStore: ReturnType<typeof useIntelligenceStore>
+  workspaceStore: ReturnType<typeof useWorkspaceStore>
   toggleSidebar: () => void
   toggleTerminalPanel: () => void
   openCommandPalette: () => void
   openQuickOpen: () => void
+  showLSPSetupDialog: () => void
 }
 
 export function createAppCommands(deps: CommandDependencies): Command[] {
@@ -155,6 +160,231 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       shortcut: 'Ctrl+Shift+Tab',
       when: hasMultipleTabs,
       action: () => deps.editorStore.prevTab()
+    },
+    // ============ 编辑 ============
+    {
+      id: 'edit.undo',
+      title: '撤销',
+      description: '撤销上一步操作',
+      category: '编辑',
+      shortcut: 'Cmd+Z',
+      action: () => document.execCommand('undo')
+    },
+    {
+      id: 'edit.redo',
+      title: '重做',
+      description: '重做上一步操作',
+      category: '编辑',
+      shortcut: 'Cmd+Shift+Z',
+      action: () => document.execCommand('redo')
+    },
+    {
+      id: 'edit.cut',
+      title: '剪切',
+      description: '剪切选中内容',
+      category: '编辑',
+      shortcut: 'Cmd+X',
+      action: () => document.execCommand('cut')
+    },
+    {
+      id: 'edit.copy',
+      title: '复制',
+      description: '复制选中内容',
+      category: '编辑',
+      shortcut: 'Cmd+C',
+      action: () => document.execCommand('copy')
+    },
+    {
+      id: 'edit.paste',
+      title: '粘贴',
+      description: '粘贴剪贴板内容',
+      category: '编辑',
+      shortcut: 'Cmd+V',
+      action: () => document.execCommand('paste')
+    },
+    {
+      id: 'edit.find',
+      title: '查找',
+      description: '在当前文件中查找',
+      category: '编辑',
+      shortcut: 'Cmd+F',
+      action: () => {
+        // 在 Monaco 中触发查找
+        import('monaco-editor').then(monaco => {
+          const editors = monaco.editor.getEditors()
+          if (editors.length > 0) {
+            editors[0].trigger('menu', 'actions.find', null)
+          }
+        })
+      }
+    },
+    {
+      id: 'edit.replace',
+      title: '替换',
+      description: '在当前文件中替换',
+      category: '编辑',
+      shortcut: 'Cmd+H',
+      action: () => {
+        import('monaco-editor').then(monaco => {
+          const editors = monaco.editor.getEditors()
+          if (editors.length > 0) {
+            editors[0].trigger('menu', 'editor.action.startFindReplaceAction', null)
+          }
+        })
+      }
+    },
+    // ============ 选择 ============
+    {
+      id: 'selection.selectAll',
+      title: '全选',
+      description: '选中所有内容',
+      category: '选择',
+      shortcut: 'Cmd+A',
+      action: () => document.execCommand('selectAll')
+    },
+    {
+      id: 'selection.expandSelection',
+      title: '展开选区',
+      description: '向外扩展选中区域',
+      category: '选择',
+      action: () => {
+        import('monaco-editor').then(monaco => {
+          const editors = monaco.editor.getEditors()
+          if (editors.length > 0) {
+            editors[0].trigger('menu', 'editor.action.smartSelect.expand', null)
+          }
+        })
+      }
+    },
+    {
+      id: 'selection.shrinkSelection',
+      title: '缩小选区',
+      description: '向内缩小选中区域',
+      category: '选择',
+      action: () => {
+        import('monaco-editor').then(monaco => {
+          const editors = monaco.editor.getEditors()
+          if (editors.length > 0) {
+            editors[0].trigger('menu', 'editor.action.smartSelect.shrink', null)
+          }
+        })
+      }
+    },
+    // ============ 视图: 缩放 ============
+    {
+      id: 'view.zoomIn',
+      title: '放大',
+      description: '增大编辑器缩放级别',
+      category: '视图',
+      shortcut: 'Cmd+=',
+      action: () => window.electronAPI?.zoom?.zoomIn?.()
+    },
+    {
+      id: 'view.zoomOut',
+      title: '缩小',
+      description: '减小编辑器缩放级别',
+      category: '视图',
+      shortcut: 'Cmd+-',
+      action: () => window.electronAPI?.zoom?.zoomOut?.()
+    },
+    {
+      id: 'view.resetZoom',
+      title: '重置缩放',
+      description: '恢复默认缩放级别',
+      category: '视图',
+      shortcut: 'Cmd+0',
+      action: () => window.electronAPI?.zoom?.resetZoom?.()
+    },
+    // ============ 转到 ============
+    {
+      id: 'go.goToLine',
+      title: '转到行',
+      description: '跳转到指定行号',
+      category: '转到',
+      shortcut: 'Ctrl+G',
+      action: () => {
+        import('monaco-editor').then(monaco => {
+          const editors = monaco.editor.getEditors()
+          if (editors.length > 0) {
+            editors[0].trigger('menu', 'editor.action.gotoLine', null)
+          }
+        })
+      }
+    },
+    {
+      id: 'go.goToSymbol',
+      title: '转到符号',
+      description: '跳转到文件中的符号',
+      category: '转到',
+      shortcut: 'Cmd+Shift+O',
+      action: () => {
+        import('monaco-editor').then(monaco => {
+          const editors = monaco.editor.getEditors()
+          if (editors.length > 0) {
+            editors[0].trigger('menu', 'editor.action.quickOutline', null)
+          }
+        })
+      }
+    },
+    // ============ 帮助 ============
+    {
+      id: 'help.about',
+      title: '关于 Logos',
+      description: '显示关于信息',
+      category: '帮助',
+      action: () => {
+        deps.notificationStore.info(`Logos IDE v${window.electronAPI?.getVersion?.() ?? '未知'}`)
+      }
+    },
+    {
+      id: 'help.feedback',
+      title: '发送反馈',
+      description: '报告问题或提交反馈',
+      category: '帮助',
+      action: () => {
+        window.electronAPI?.openExternal?.('https://github.com/zixiao-labs/logos/issues')
+      }
+    },
+    // ============ 工作区 ============
+    {
+      id: 'workspace.addFolder',
+      title: '添加文件夹到工作区',
+      description: '向当前工作区添加一个新的文件夹',
+      category: '工作区',
+      action: async () => {
+        await deps.fileExplorerStore.addFolder()
+        deps.workspaceStore.initFromSingleFolder(deps.fileExplorerStore.rootPath || '')
+      }
+    },
+    {
+      id: 'workspace.saveAs',
+      title: '另存为工作区...',
+      description: '将当前多文件夹工作区保存为文件',
+      category: '工作区',
+      action: async () => {
+        await deps.workspaceStore.saveWorkspaceAs()
+        deps.notificationStore.success('工作区已保存')
+      }
+    },
+    // ============ 智能系统 ============
+    {
+      id: 'intelligence.reloadIndex',
+      title: '重新加载智能索引',
+      description: '重新触发当前项目的完整索引',
+      category: '智能',
+      action: async () => {
+        await deps.intelligenceStore.reloadIndex()
+        deps.notificationStore.success('智能索引重新加载中')
+      }
+    },
+    {
+      id: 'intelligence.reloadWithExternalLSP',
+      title: '使用外部语言服务器重新加载',
+      description: '配置外部 LSP 并重新加载智能服务',
+      category: '智能',
+      action: () => {
+        deps.showLSPSetupDialog()
+      }
     }
   ]
 }
