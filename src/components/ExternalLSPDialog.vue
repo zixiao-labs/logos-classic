@@ -92,7 +92,7 @@ const handleCancel = () => {
   <mdui-dialog
     :open="open"
     headline="外部语言服务器配置"
-    @close="handleCancel"
+    @closed="handleCancel"
   >
     <div class="lsp-dialog-content">
       <p class="lsp-description">

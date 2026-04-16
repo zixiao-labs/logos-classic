@@ -74,6 +74,8 @@ const handleKeyDown = (event: KeyboardEvent) => {
       event.preventDefault()
       if (activeSubmenuId.value) {
         activeSubmenuId.value = null
+      } else {
+        emit('close')
       }
       break
     case 'Enter':

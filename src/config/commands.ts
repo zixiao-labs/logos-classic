@@ -352,8 +352,7 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '向当前工作区添加一个新的文件夹',
       category: '工作区',
       action: async () => {
-        await deps.fileExplorerStore.addFolder()
-        deps.workspaceStore.initFromSingleFolder(deps.fileExplorerStore.rootPath || '')
+        await deps.workspaceStore.addFolder()
       }
     },
     {
@@ -362,8 +361,13 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '将当前多文件夹工作区保存为文件',
       category: '工作区',
       action: async () => {
-        await deps.workspaceStore.saveWorkspaceAs()
-        deps.notificationStore.success('工作区已保存')
+        try {
+          await deps.workspaceStore.saveWorkspaceAs()
+          deps.notificationStore.success('工作区已保存')
+        } catch (error) {
+          console.error('Failed to save workspace:', error)
+          deps.notificationStore.error('保存工作区失败')
+        }
       }
     },
     // ============ 智能系统 ============
@@ -373,8 +377,14 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '重新触发当前项目的完整索引',
       category: '智能',
       action: async () => {
-        await deps.intelligenceStore.reloadIndex()
-        deps.notificationStore.success('智能索引重新加载中')
+        deps.notificationStore.success('正在重新加载智能索引...')
+        try {
+          await deps.intelligenceStore.reloadIndex()
+          deps.notificationStore.success('智能索引已重新加载')
+        } catch (error) {
+          console.error('Failed to reload index:', error)
+          deps.notificationStore.error('重新加载智能索引失败')
+        }
       }
     },
     {

@@ -54,11 +54,13 @@ export const useWorkspaceStore = defineStore('workspace', {
         const content = await window.electronAPI.fileSystem.readFile(filePath)
         const workspace: WorkspaceFile = JSON.parse(content)
 
-        // 解析相对路径
-        const workspaceDir = filePath.substring(0, filePath.lastIndexOf('/'))
+        // 解析相对路径（支持 Windows 反斜杠和盘符路径）
+        const sep = filePath.includes('\\') ? '\\' : '/'
+        const workspaceDir = filePath.substring(0, Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')))
+        const isAbsolute = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p)
         const resolvedFolders = workspace.folders.map(f => ({
           ...f,
-          path: f.path.startsWith('/') ? f.path : `${workspaceDir}/${f.path}`
+          path: isAbsolute(f.path) ? f.path : `${workspaceDir}${sep}${f.path}`
         }))
 
         this.workspaceFilePath = filePath
@@ -69,9 +71,12 @@ export const useWorkspaceStore = defineStore('workspace', {
         const fileExplorerStore = useFileExplorerStore()
         const intelligenceStore = useIntelligenceStore()
 
-        // 打开第一个文件夹作为主根
+        // 打开第一个文件夹作为主根，然后添加其余文件夹
         if (resolvedFolders.length > 0) {
           await fileExplorerStore.openFolder(resolvedFolders[0].path)
+          for (let i = 1; i < resolvedFolders.length; i++) {
+            await fileExplorerStore.addFolder(resolvedFolders[i].path)
+          }
         }
 
         // 为每个文件夹打开智能系统
@@ -108,22 +113,26 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     /**
-     * 保存工作区为新文件
+     * 保存工作区为新文件（弹出保存对话框）
      */
     async saveWorkspaceAs() {
-      // 使用现有的文件保存对话框（如果有），否则使用默认名
       const fileExplorerStore = useFileExplorerStore()
       const defaultName = fileExplorerStore.rootFolderName || 'workspace'
-      const defaultPath = fileExplorerStore.rootPath
-        ? `${fileExplorerStore.rootPath}/${defaultName}.logos-workspace.json`
-        : `${defaultName}.logos-workspace.json`
 
-      // 简单实现：直接保存到默认路径
-      await this.saveWorkspace(defaultPath)
+      // 使用文件保存对话框让用户选择路径
+      const savePath = await window.electronAPI.fileSystem.saveFileDialog({
+        defaultPath: `${defaultName}.logos-workspace.json`,
+        filters: [{ name: 'Logos Workspace', extensions: ['logos-workspace.json'] }]
+      })
+
+      if (!savePath) return // 用户取消
+
+      await this.saveWorkspace(savePath)
     },
 
     /**
      * 添加文件夹到工作区
+     * 同时更新 workspace 和 fileExplorer 两个 store 的状态
      */
     async addFolder(path?: string) {
       let folderPath: string | null | undefined = path
@@ -144,8 +153,8 @@ export const useWorkspaceStore = defineStore('workspace', {
 
       this.folders.push({ path: folderPath })
 
-      // 监听新文件夹
-      await window.electronAPI.fileSystem.watchDirectory(folderPath)
+      // 委托给 fileExplorerStore 来添加文件夹（处理文件树读取、监听等）
+      await fileExplorerStore.addFolder(folderPath)
 
       // 打开智能系统
       try {
@@ -153,9 +162,6 @@ export const useWorkspaceStore = defineStore('workspace', {
       } catch (error) {
         console.error(`[Workspace] Failed to open project for ${folderPath}:`, error)
       }
-
-      // 刷新文件浏览器
-      await fileExplorerStore.refreshTree()
     },
 
     /**

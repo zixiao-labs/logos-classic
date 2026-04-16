@@ -68,6 +68,12 @@ const handleMenuClick = (menu: MenuBarMenu, event: MouseEvent) => {
   dropdownPosition.value = { x: rect.left, y: rect.bottom }
 }
 
+const handleMenuKeyActivate = (menu: MenuBarMenu, event: KeyboardEvent) => {
+  event.stopPropagation()
+  const index = menus.value.findIndex(m => m.id === menu.id)
+  if (index !== -1) openMenuByIndex(index)
+}
+
 const handleMenuMouseEnter = (menu: MenuBarMenu, event: MouseEvent) => {
   if (activeMenuId.value && activeMenuId.value !== menu.id) {
     activeMenuId.value = menu.id
@@ -97,35 +103,46 @@ const handleMinimize = () => window.electronAPI.minimize()
 const handleMaximize = () => window.electronAPI.maximize()
 const handleClose = () => window.electronAPI.close()
 
-// 键盘导航: Alt 键切换菜单栏
+// 辅助函数：通过索引打开菜单并更新位置
+const openMenuByIndex = (index: number) => {
+  const menu = menus.value[index]
+  activeMenuId.value = menu.id
+  const el = document.querySelector(`[data-menu-id="${menu.id}"]`) as HTMLElement | null
+  if (el) {
+    const rect = el.getBoundingClientRect()
+    dropdownPosition.value = { x: rect.left, y: rect.bottom }
+    el.focus()
+  }
+}
+
+// 键盘导航
 const handleKeyDown = (event: KeyboardEvent) => {
   if (event.key === 'Escape' && activeMenuId.value) {
     activeMenuId.value = null
     return
   }
 
-  if (!activeMenuId.value) return
+  // 当菜单未打开时，允许通过 Enter/Space 打开聚焦的菜单项
+  if (!activeMenuId.value) {
+    const focused = document.activeElement as HTMLElement | null
+    const menuId = focused?.getAttribute('data-menu-id')
+    if (menuId && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault()
+      const index = menus.value.findIndex(m => m.id === menuId)
+      if (index !== -1) openMenuByIndex(index)
+    }
+    return
+  }
 
   const currentIndex = menus.value.findIndex(m => m.id === activeMenuId.value)
   if (event.key === 'ArrowLeft') {
     event.preventDefault()
     const prevIndex = (currentIndex - 1 + menus.value.length) % menus.value.length
-    activeMenuId.value = menus.value[prevIndex].id
-    // 重新计算位置
-    const el = document.querySelector(`[data-menu-id="${menus.value[prevIndex].id}"]`) as HTMLElement | null
-    if (el) {
-      const rect = el.getBoundingClientRect()
-      dropdownPosition.value = { x: rect.left, y: rect.bottom }
-    }
+    openMenuByIndex(prevIndex)
   } else if (event.key === 'ArrowRight') {
     event.preventDefault()
     const nextIndex = (currentIndex + 1) % menus.value.length
-    activeMenuId.value = menus.value[nextIndex].id
-    const el = document.querySelector(`[data-menu-id="${menus.value[nextIndex].id}"]`) as HTMLElement | null
-    if (el) {
-      const rect = el.getBoundingClientRect()
-      dropdownPosition.value = { x: rect.left, y: rect.bottom }
-    }
+    openMenuByIndex(nextIndex)
   }
 }
 
@@ -151,8 +168,14 @@ onUnmounted(() => {
         :data-menu-id="menu.id"
         class="menu-bar-item"
         :class="{ active: activeMenuId === menu.id }"
+        tabindex="0"
+        role="menuitem"
+        :aria-haspopup="true"
+        :aria-expanded="activeMenuId === menu.id"
         @click="handleMenuClick(menu, $event)"
         @mouseenter="handleMenuMouseEnter(menu, $event)"
+        @keydown.enter.prevent="handleMenuKeyActivate(menu, $event)"
+        @keydown.space.prevent="handleMenuKeyActivate(menu, $event)"
       >
         {{ menu.label }}
       </div>
