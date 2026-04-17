@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, protocol, shell } from 'electron'
 import { join, resolve, sep } from 'path'
 import * as fsSync from 'fs'
 import * as Sentry from '@sentry/electron/main'
+import { buildAppMenu } from './appMenu'
 import { registerFileSystemHandlers, registerFileWatcherHandlers, cleanupFileWatchers } from './services/fileService'
 import { registerGitHandlers, cleanupGitRepos } from './services/git'
 import { registerTerminalHandlers, cleanupTerminals } from './services/terminalService'
@@ -129,8 +130,8 @@ let mainWindow: BrowserWindow | null = null
  *
  * Creates a single main window with the app's visual and webPreferences configuration, loads the renderer
  * (development server in dev mode or packaged index.html in production), opens external links in the system
- * browser, shows the window when ready, forwards maximize/unmaximize state changes to the renderer via
- * `window:maximizeChange`, and clears the shared `mainWindow` reference when closed.
+ * browser, shows the window when ready, installs the native application menu, and clears the shared
+ * `mainWindow` reference when closed.
  */
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -139,9 +140,6 @@ function createWindow() {
     minWidth: 800,
     minHeight: 600,
     title: 'logos',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
-    titleBarOverlay: process.platform !== 'darwin' ? false : undefined,
-    trafficLightPosition: { x: 10, y: 4 },
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -151,6 +149,9 @@ function createWindow() {
     show: false,
     backgroundColor: '#1e1e1e'
   })
+
+  // 安装原生应用菜单（每次创建窗口时重新绑定，使菜单 click 指向当前窗口）
+  buildAppMenu(mainWindow)
 
   // 窗口准备好后显示
   mainWindow.once('ready-to-show', () => {
@@ -170,14 +171,6 @@ function createWindow() {
   } else {
     mainWindow.loadFile(join(__dirname, '../dist/index.html'))
   }
-
-  // 监听窗口最大化/还原事件，通知渲染进程
-  mainWindow.on('maximize', () => {
-    mainWindow?.webContents.send('window:maximizeChange', true)
-  })
-  mainWindow.on('unmaximize', () => {
-    mainWindow?.webContents.send('window:maximizeChange', false)
-  })
 
   mainWindow.on('closed', () => {
     mainWindow = null
@@ -210,27 +203,6 @@ function registerAllHandlers() {
   // ============ Shell 操作 ============
   ipcMain.handle('shell:openExternal', (_event, url: string) => {
     return shell.openExternal(url)
-  })
-
-  // ============ 窗口控制 ============
-  ipcMain.on('window:minimize', () => {
-    mainWindow?.minimize()
-  })
-
-  ipcMain.on('window:maximize', () => {
-    if (mainWindow?.isMaximized()) {
-      mainWindow.unmaximize()
-    } else {
-      mainWindow?.maximize()
-    }
-  })
-
-  ipcMain.on('window:close', () => {
-    mainWindow?.close()
-  })
-
-  ipcMain.handle('window:isMaximized', () => {
-    return mainWindow?.isMaximized() ?? false
   })
 
   // ============ 文件系统操作 ============

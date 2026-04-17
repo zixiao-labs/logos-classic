@@ -963,15 +963,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ============ Shell 操作 ============
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
 
-  // ============ 窗口控制 ============
-  minimize: () => ipcRenderer.send('window:minimize'),
-  maximize: () => ipcRenderer.send('window:maximize'),
-  close: () => ipcRenderer.send('window:close'),
-  isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:isMaximized'),
-  onMaximizeChange: (callback: (isMaximized: boolean) => void) => {
-    const handler = (_: Electron.IpcRendererEvent, isMaximized: boolean) => callback(isMaximized)
-    ipcRenderer.on('window:maximizeChange', handler)
-    return () => ipcRenderer.removeListener('window:maximizeChange', handler)
+  // ============ 原生菜单事件 ============
+  onMenuCommand: (callback: (commandId: string) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, commandId: string) => callback(commandId)
+    ipcRenderer.on('menu:command', handler)
+    return () => ipcRenderer.removeListener('menu:command', handler)
   },
 
   // ============ 缩放控制 ============
@@ -3008,12 +3004,8 @@ declare global {
       // Shell 操作
       openExternal: (url: string) => Promise<void>
 
-      // 窗口控制
-      minimize: () => void
-      maximize: () => void
-      close: () => void
-      isMaximized: () => Promise<boolean>
-      onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void
+      // 原生菜单事件
+      onMenuCommand: (callback: (commandId: string) => void) => () => void
 
       // 缩放控制
       zoom: {

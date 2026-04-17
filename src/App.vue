@@ -41,7 +41,6 @@ import { useProblemsStore } from '@/stores/problems'
 import { useGitGraphStore } from '@/stores/gitGraph'
 import { createAppCommands } from '@/config/commands'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { MenuBar } from '@/components/MenuBar'
 import * as monaco from 'monaco-editor'
 import { useAppShortcuts } from '@/composables/useAppShortcuts'
 import { useAppLifecycle } from '@/composables/useAppLifecycle'
@@ -354,14 +353,16 @@ const commands = computed<Command[]>(() => {
   })
 })
 
-// 命令 ID → action 映射，供 MenuBar 使用
+// 命令 ID → action 映射，供原生菜单 IPC 调用
 const commandMap = computed(() => {
-  const map = new Map<string, () => void>()
+  const map = new Map<string, () => void | Promise<void>>()
   for (const cmd of commands.value) {
     map.set(cmd.id, cmd.action)
   }
   return map
 })
+
+let cleanupMenuCommandListener: (() => void) | null = null
 
 const activeExtensionContainerId = computed(() => {
   return activeSidebarPanel.value.startsWith('ext:') ? activeSidebarPanel.value.replace('ext:', '') : null
@@ -465,6 +466,25 @@ onMounted(async () => {
   window.addEventListener('extensions:show-commands', handleExtensionShowCommands)
   window.addEventListener('extensions:quick-open', handleExtensionQuickOpen)
   window.addEventListener('logos:revealInGitGraph', handleRevealInGitGraph)
+
+  // 监听原生菜单点击事件，按命令 ID 调用对应的渲染端命令
+  if (window.electronAPI?.onMenuCommand) {
+    cleanupMenuCommandListener = window.electronAPI.onMenuCommand((commandId) => {
+      const action = commandMap.value.get(commandId)
+      if (action) {
+        try {
+          const result = action()
+          if (result instanceof Promise) {
+            result.catch(err => console.error(`Menu command "${commandId}" failed:`, err))
+          }
+        } catch (err) {
+          console.error(`Menu command "${commandId}" threw:`, err)
+        }
+      } else {
+        console.warn(`Menu command "${commandId}" has no registered action`)
+      }
+    })
+  }
   // 监听问题变化
   problemsStore.refreshFromMonaco()
   problemsSubscription = monaco.editor.onDidChangeMarkers(() => {
@@ -551,6 +571,9 @@ onUnmounted(() => {
   window.removeEventListener('extensions:quick-open', handleExtensionQuickOpen)
   window.removeEventListener('logos:revealInGitGraph', handleRevealInGitGraph)
 
+  cleanupMenuCommandListener?.()
+  cleanupMenuCommandListener = null
+
   if (problemsSubscription) {
     problemsSubscription.dispose()
     problemsSubscription = null
@@ -568,15 +591,6 @@ onUnmounted(() => {
 
 <template>
   <div class="app-layout">
-    <!-- 自定义菜单栏 -->
-    <MenuBar
-      class="menu-bar-row"
-      :commands="commandMap"
-      :has-active-tab="() => Boolean(editorStore.activeTabId)"
-      :has-dirty-tabs="() => editorStore.dirtyTabs.length > 0"
-      :is-debugging="() => debugStore.isDebugging"
-    />
-
     <!-- 活动栏 (最左侧图标栏) -->
     <div class="activity-bar">
       <!-- 面板切换按钮 -->
@@ -941,20 +955,14 @@ onUnmounted(() => {
 .app-layout {
   display: grid;
   grid-template-columns: 48px auto 1fr;
-  grid-template-rows: auto 1fr 24px;
+  grid-template-rows: 1fr 24px;
   height: 100vh;
   background: var(--mdui-color-surface);
 }
 
-/* 菜单栏 */
-.menu-bar-row {
-  grid-column: 1 / -1;
-  grid-row: 1;
-}
-
 /* 活动栏 */
 .activity-bar {
-  grid-row: 2 / 3;
+  grid-row: 1 / 2;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -994,7 +1002,7 @@ onUnmounted(() => {
 
 /* 侧边栏 */
 .sidebar {
-  grid-row: 2 / 3;
+  grid-row: 1 / 2;
   position: relative;
   background: var(--mdui-color-surface);
   border-right: 1px solid var(--mdui-color-outline-variant);
@@ -1054,7 +1062,7 @@ onUnmounted(() => {
 
 /* 主内容区 */
 .main-content {
-  grid-row: 2 / 3;
+  grid-row: 1 / 2;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1353,7 +1361,7 @@ onUnmounted(() => {
 /* 状态栏 */
 .status-bar {
   grid-column: 1 / -1;
-  grid-row: 3;
+  grid-row: 2;
   display: flex;
   justify-content: space-between;
   align-items: center;
