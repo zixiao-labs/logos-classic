@@ -32,7 +32,17 @@ export const useWorkspaceStore = defineStore('workspace', {
     /** 获取指定文件路径所属的工作区文件夹 */
     folderForPath: (state) => {
       return (filePath: string): WorkspaceFolder | null => {
-        return state.folders.find(f => filePath.startsWith(f.path)) ?? null
+        // Use platform separator for boundary-aware matching
+        const sep = filePath.includes('\\') ? '\\' : '/'
+        // Filter folders where filePath is exactly the folder path or starts with folder path + separator
+        const matches = state.folders.filter(f =>
+          filePath === f.path || filePath.startsWith(f.path + sep)
+        )
+        // Return the folder with the longest path (most specific match)
+        if (matches.length === 0) return null
+        return matches.reduce((longest, current) =>
+          current.path.length > longest.path.length ? current : longest
+        )
       }
     },
 
@@ -63,13 +73,34 @@ export const useWorkspaceStore = defineStore('workspace', {
           path: isAbsolute(f.path) ? f.path : `${workspaceDir}${sep}${f.path}`
         }))
 
+        // Teardown previous workspace before opening new one
+        const fileExplorerStore = useFileExplorerStore()
+        const intelligenceStore = useIntelligenceStore()
+
+        // Close all intelligence projects for previous folders
+        for (const folder of this.folders) {
+          try {
+            await window.electronAPI.intelligence.closeProject(folder.path)
+          } catch (error) {
+            console.error(`[Workspace] Failed to close project for ${folder.path}:`, error)
+          }
+        }
+
+        // Close and unwatch previous file explorer roots
+        if (this.folders.length > 0) {
+          for (const folder of this.folders) {
+            try {
+              await fileExplorerStore.removeFolder(folder.path)
+            } catch (error) {
+              console.error(`[Workspace] Failed to remove folder ${folder.path}:`, error)
+            }
+          }
+        }
+
+        // Now set the new workspace state
         this.workspaceFilePath = filePath
         this.folders = resolvedFolders
         this.settings = workspace.settings || {}
-
-        // 为每个文件夹初始化文件浏览器和智能系统
-        const fileExplorerStore = useFileExplorerStore()
-        const intelligenceStore = useIntelligenceStore()
 
         // 打开第一个文件夹作为主根，然后添加其余文件夹
         if (resolvedFolders.length > 0) {
@@ -77,19 +108,19 @@ export const useWorkspaceStore = defineStore('workspace', {
           for (let i = 1; i < resolvedFolders.length; i++) {
             await fileExplorerStore.addFolder(resolvedFolders[i].path)
           }
-        }
 
-        // 为每个文件夹打开智能系统
-        for (const folder of resolvedFolders) {
-          try {
-            await window.electronAPI.intelligence.openProject(folder.path)
-          } catch (error) {
-            console.error(`[Workspace] Failed to open project for ${folder.path}:`, error)
+          // 为每个文件夹打开智能系统
+          for (const folder of resolvedFolders) {
+            try {
+              await window.electronAPI.intelligence.openProject(folder.path)
+            } catch (error) {
+              console.error(`[Workspace] Failed to open project for ${folder.path}:`, error)
+            }
           }
-        }
 
-        // 触发重载索引
-        await intelligenceStore.reloadIndex()
+          // 触发重载索引
+          await intelligenceStore.reloadIndex()
+        }
       } catch (error) {
         console.error('[Workspace] Failed to open workspace:', error)
         throw error
@@ -150,13 +181,17 @@ export const useWorkspaceStore = defineStore('workspace', {
 
       // 如果当前是单文件夹模式且没有工作区文件，从当前根创建工作区
       if (!this.workspaceFilePath && this.folders.length === 0 && fileExplorerStore.rootPath) {
-        this.folders.push({ path: fileExplorerStore.rootPath })
+        // Guard: only seed if not already the same path as we're adding
+        if (fileExplorerStore.rootPath !== folderPath) {
+          this.folders.push({ path: fileExplorerStore.rootPath })
+        }
       }
-
-      this.folders.push({ path: folderPath })
 
       // 委托给 fileExplorerStore 来添加文件夹（处理文件树读取、监听等）
       await fileExplorerStore.addFolder(folderPath)
+
+      // Only mutate state after addFolder completes successfully
+      this.folders.push({ path: folderPath })
 
       // 打开智能系统
       try {
