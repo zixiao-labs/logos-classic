@@ -23,6 +23,21 @@ export interface CommandDependencies {
 }
 
 /**
+ * Get the currently focused editor, or fall back to the first editor if none are focused.
+ *
+ * @param monaco - The monaco-editor module
+ * @returns The focused editor, or the first editor if none are focused, or null if no editors exist
+ */
+function getFocusedEditor(monaco: typeof import('monaco-editor')): import('monaco-editor').editor.ICodeEditor | null {
+  const editors = monaco.editor.getEditors()
+  if (editors.length === 0) return null
+
+  // Find the editor with text focus
+  const focusedEditor = editors.find(e => e.hasTextFocus())
+  return focusedEditor ?? editors[0]
+}
+
+/**
  * Build the application's command definitions using the provided dependencies.
  *
  * @param deps - Dependency bag (stores, router, and UI callbacks) used to create each command's action and availability predicates
@@ -176,9 +191,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       shortcut: 'Cmd+Z',
       action: () => {
         import('monaco-editor').then(monaco => {
-          const editors = monaco.editor.getEditors()
-          if (editors.length > 0) {
-            editors[0].trigger('keyboard', 'undo', {})
+          const editor = getFocusedEditor(monaco)
+          if (editor) {
+            editor.trigger('keyboard', 'undo', {})
           }
         })
       }
@@ -191,9 +206,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       shortcut: 'Cmd+Shift+Z',
       action: () => {
         import('monaco-editor').then(monaco => {
-          const editors = monaco.editor.getEditors()
-          if (editors.length > 0) {
-            editors[0].trigger('keyboard', 'redo', {})
+          const editor = getFocusedEditor(monaco)
+          if (editor) {
+            editor.trigger('keyboard', 'redo', {})
           }
         })
       }
@@ -206,9 +221,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       shortcut: 'Cmd+X',
       action: () => {
         import('monaco-editor').then(monaco => {
-          const editors = monaco.editor.getEditors()
-          if (editors.length > 0) {
-            editors[0].trigger('keyboard', 'editor.action.clipboardCutAction', {})
+          const editor = getFocusedEditor(monaco)
+          if (editor) {
+            editor.trigger('keyboard', 'editor.action.clipboardCutAction', {})
           }
         })
       }
@@ -221,9 +236,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       shortcut: 'Cmd+C',
       action: () => {
         import('monaco-editor').then(monaco => {
-          const editors = monaco.editor.getEditors()
-          if (editors.length > 0) {
-            editors[0].trigger('keyboard', 'editor.action.clipboardCopyAction', {})
+          const editor = getFocusedEditor(monaco)
+          if (editor) {
+            editor.trigger('keyboard', 'editor.action.clipboardCopyAction', {})
           }
         })
       }
@@ -236,9 +251,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       shortcut: 'Cmd+V',
       action: () => {
         import('monaco-editor').then(monaco => {
-          const editors = monaco.editor.getEditors()
-          if (editors.length > 0) {
-            editors[0].trigger('keyboard', 'editor.action.clipboardPasteAction', {})
+          const editor = getFocusedEditor(monaco)
+          if (editor) {
+            editor.trigger('keyboard', 'editor.action.clipboardPasteAction', {})
           }
         })
       }
@@ -252,9 +267,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       action: () => {
         // 在 Monaco 中触发查找
         import('monaco-editor').then(monaco => {
-          const editors = monaco.editor.getEditors()
-          if (editors.length > 0) {
-            editors[0].trigger('menu', 'actions.find', null)
+          const editor = getFocusedEditor(monaco)
+          if (editor) {
+            editor.trigger('menu', 'actions.find', null)
           }
         })
       }
@@ -267,9 +282,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       shortcut: 'Cmd+H',
       action: () => {
         import('monaco-editor').then(monaco => {
-          const editors = monaco.editor.getEditors()
-          if (editors.length > 0) {
-            editors[0].trigger('menu', 'editor.action.startFindReplaceAction', null)
+          const editor = getFocusedEditor(monaco)
+          if (editor) {
+            editor.trigger('menu', 'editor.action.startFindReplaceAction', null)
           }
         })
       }
@@ -283,9 +298,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       shortcut: 'Cmd+A',
       action: () => {
         import('monaco-editor').then(monaco => {
-          const editors = monaco.editor.getEditors()
-          if (editors.length > 0) {
-            editors[0].trigger('keyboard', 'editor.action.selectAll', {})
+          const editor = getFocusedEditor(monaco)
+          if (editor) {
+            editor.trigger('keyboard', 'editor.action.selectAll', {})
           }
         })
       }
@@ -297,9 +312,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       category: '选择',
       action: () => {
         import('monaco-editor').then(monaco => {
-          const editors = monaco.editor.getEditors()
-          if (editors.length > 0) {
-            editors[0].trigger('menu', 'editor.action.smartSelect.expand', null)
+          const editor = getFocusedEditor(monaco)
+          if (editor) {
+            editor.trigger('menu', 'editor.action.smartSelect.expand', null)
           }
         })
       }
@@ -311,9 +326,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       category: '选择',
       action: () => {
         import('monaco-editor').then(monaco => {
-          const editors = monaco.editor.getEditors()
-          if (editors.length > 0) {
-            editors[0].trigger('menu', 'editor.action.smartSelect.shrink', null)
+          const editor = getFocusedEditor(monaco)
+          if (editor) {
+            editor.trigger('menu', 'editor.action.smartSelect.shrink', null)
           }
         })
       }
@@ -352,9 +367,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       shortcut: 'Ctrl+G',
       action: () => {
         import('monaco-editor').then(monaco => {
-          const editors = monaco.editor.getEditors()
-          if (editors.length > 0) {
-            editors[0].trigger('menu', 'editor.action.gotoLine', null)
+          const editor = getFocusedEditor(monaco)
+          if (editor) {
+            editor.trigger('menu', 'editor.action.gotoLine', null)
           }
         })
       }
@@ -367,9 +382,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       shortcut: 'Cmd+Shift+O',
       action: () => {
         import('monaco-editor').then(monaco => {
-          const editors = monaco.editor.getEditors()
-          if (editors.length > 0) {
-            editors[0].trigger('menu', 'editor.action.quickOutline', null)
+          const editor = getFocusedEditor(monaco)
+          if (editor) {
+            editor.trigger('menu', 'editor.action.quickOutline', null)
           }
         })
       }
@@ -380,8 +395,9 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       title: '关于 Logos',
       description: '显示关于信息',
       category: '帮助',
-      action: () => {
-        deps.notificationStore.info(`Logos IDE v${window.electronAPI?.getVersion?.() ?? '未知'}`)
+      action: async () => {
+        const version = await window.electronAPI?.getVersion?.() ?? '未知'
+        deps.notificationStore.info(`Logos IDE v${version}`)
       }
     },
     {

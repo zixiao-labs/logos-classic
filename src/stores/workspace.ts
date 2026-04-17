@@ -175,9 +175,6 @@ export const useWorkspaceStore = defineStore('workspace', {
 
       this.folders.splice(index, 1)
 
-      // 停止文件监听
-      await window.electronAPI.fileSystem.unwatchDirectory(path)
-
       // 关闭智能系统项目
       try {
         await window.electronAPI.intelligence.closeProject(path)
@@ -190,9 +187,9 @@ export const useWorkspaceStore = defineStore('workspace', {
         this.workspaceFilePath = null
       }
 
-      // 刷新文件浏览器
+      // 委托给 fileExplorerStore 来移除文件夹（处理 rootPaths, trees, 监听等）
       const fileExplorerStore = useFileExplorerStore()
-      await fileExplorerStore.refreshTree()
+      await fileExplorerStore.removeFolder(path)
     },
 
     /**

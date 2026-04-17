@@ -1105,6 +1105,9 @@ class IntelligenceServiceManager {
 // 全局服务管理器实例
 const serviceManager = new IntelligenceServiceManager()
 
+// Per-root reload serialization: ensures only one reload runs for a given rootPath at a time
+const reloadLocks = new Map<string, Promise<void>>()
+
 /**
  * Register IPC handlers used by the intelligence (language/IDE) subsystem.
  *
@@ -1137,12 +1140,30 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
 
   // 重新加载项目索引
   ipcMain.handle('intelligence:reloadProject', async (_, rootPath: string) => {
-    await serviceManager.closeProject(rootPath)
-    await serviceManager.openProject(rootPath)
+    // Serialize reloads per rootPath to avoid concurrent close/open/setProjectRoot operations
+    const existingReload = reloadLocks.get(rootPath)
+    if (existingReload) {
+      // Wait for existing reload to finish before starting a new one
+      await existingReload
+    }
 
-    // 通知 daemon 重新设置项目根目录
-    const daemon = getLanguageDaemonService(getMainWindow)
-    daemon.setProjectRoot(rootPath)
+    // Start new reload and store the promise
+    const reloadPromise = (async () => {
+      try {
+        await serviceManager.closeProject(rootPath)
+        await serviceManager.openProject(rootPath)
+
+        // 通知 daemon 重新设置项目根目录
+        const daemon = getLanguageDaemonService(getMainWindow)
+        daemon.setProjectRoot(rootPath)
+      } finally {
+        // Release lock after completion (success or failure)
+        reloadLocks.delete(rootPath)
+      }
+    })()
+
+    reloadLocks.set(rootPath, reloadPromise)
+    await reloadPromise
   })
 
   // 文件同步
