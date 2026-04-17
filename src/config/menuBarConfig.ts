@@ -20,6 +20,18 @@ export interface MenuBarMenu {
   items: MenuItem[]
 }
 
+/**
+ * Build a menu-bar configuration using the provided runtime dependencies.
+ *
+ * Produces an array of top-level menus and their items where each item's command/action and conditional visibility are bound to the provided dependencies.
+ *
+ * @param deps - Runtime dependencies used to bind commands and determine conditional visibility:
+ *  - `commands`: map of command id to handler
+ *  - `hasActiveTab`: returns `true` when an active editor/tab exists
+ *  - `hasDirtyTabs`: returns `true` when any open tab has unsaved changes
+ *  - `isDebugging`: returns `true` when a debug session is active
+ * @returns An array of top-level menu definitions (`MenuBarMenu[]`).
+ */
 export function createMenuBarConfig(deps: {
   commands: Map<string, () => void>
   hasActiveTab: () => boolean
