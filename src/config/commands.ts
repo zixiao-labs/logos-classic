@@ -22,6 +22,12 @@ export interface CommandDependencies {
   showLSPSetupDialog: () => void
 }
 
+/**
+ * Build the application's command definitions using the provided dependencies.
+ *
+ * @param deps - Dependency bag (stores, router, and UI callbacks) used to create each command's action and availability predicates
+ * @returns An array of Command objects representing the app's commands for the command palette and keyboard shortcuts
+ */
 export function createAppCommands(deps: CommandDependencies): Command[] {
   const hasActiveTab = () => Boolean(deps.editorStore.activeTabId)
   const hasMultipleTabs = () => deps.editorStore.tabs.length > 1

@@ -1105,7 +1105,19 @@ class IntelligenceServiceManager {
 // 全局服务管理器实例
 const serviceManager = new IntelligenceServiceManager()
 
-// ============ IPC 处理程序注册 ============
+/**
+ * Register IPC handlers used by the intelligence (language/IDE) subsystem.
+ *
+ * Sets up Electron ipcMain handlers for project lifecycle (open/close/reload), file synchronization,
+ * native-language code intelligence (completions, definitions, references, diagnostics, hover,
+ * signature help, inlay hints, rename, refactors), service and server status queries, hybrid/LSP
+ * detection and management, external LSP settings, project analysis, and project intelligence
+ * settings persistence. Handlers route requests to the TypeScript native service manager or to the
+ * logos-daemon path (via languageDaemonService) as appropriate.
+ *
+ * @param getMainWindow - A callback that returns the current BrowserWindow instance or `null`.
+ *   Used by handlers to send progress/status updates and to obtain the language daemon service.
+ */
 
 export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow | null): void {
   serviceManager.setMainWindow(getMainWindow)

@@ -124,6 +124,14 @@ function disableSentry() {
 
 let mainWindow: BrowserWindow | null = null
 
+/**
+ * Create and show the main application BrowserWindow and register its behavior and event handlers.
+ *
+ * Creates a single main window with the app's visual and webPreferences configuration, loads the renderer
+ * (development server in dev mode or packaged index.html in production), opens external links in the system
+ * browser, shows the window when ready, forwards maximize/unmaximize state changes to the renderer via
+ * `window:maximizeChange`, and clears the shared `mainWindow` reference when closed.
+ */
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -181,7 +189,14 @@ function getMainWindow(): BrowserWindow | null {
   return mainWindow
 }
 
-// 注册所有 IPC 处理程序
+/**
+ * Register all IPC handlers and wire main-process event handlers used by the application.
+ *
+ * This initializes handlers for app information, shell operations, window control, filesystem,
+ * Git, terminals, package managers, intelligence/debug/remote/update/language/memory/extension
+ * subsystems, WASM and ACP extensions, telemetry controls (Sentry enable/disable/query), and
+ * feedback collection/submission.
+ */
 function registerAllHandlers() {
   // ============ 应用信息 ============
   ipcMain.handle('app:version', () => {
