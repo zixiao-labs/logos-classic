@@ -390,7 +390,12 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '向当前工作区添加一个新的文件夹',
       category: '工作区',
       action: async () => {
-        await deps.workspaceStore.addFolder()
+        try {
+          await deps.workspaceStore.addFolder()
+        } catch (error) {
+          console.error('Failed to add folder:', error)
+          deps.notificationStore.error('添加文件夹失败')
+        }
       }
     },
     {
