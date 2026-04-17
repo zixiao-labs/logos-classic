@@ -44,30 +44,43 @@ type NativeEditCommand = 'cut' | 'copy' | 'paste' | 'undo' | 'redo' | 'selectAll
 function runEditCommand(
   monacoAction: (editor: import('monaco-editor').editor.ICodeEditor) => void,
   nativeFallback?: NativeEditCommand
-): () => void {
-  return () => {
-    void import('monaco-editor').then(monaco => {
-      const editor = getFocusedEditor(monaco)
-      if (editor) {
-        monacoAction(editor)
-        return
-      }
-      if (!nativeFallback) return
-      const el = document.activeElement as HTMLElement | null
-      if (!el) return
-      const isInput = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA'
-      const editable = isInput || el.isContentEditable
-      if (!editable) return
-      if (nativeFallback === 'selectAll' && isInput) {
-        ;(el as HTMLInputElement | HTMLTextAreaElement).select()
-        return
-      }
-      try {
-        document.execCommand(nativeFallback)
-      } catch {
-        // 某些浏览器安全策略下 execCommand 可能抛错；静默忽略
-      }
-    })
+): () => Promise<void> {
+  return async () => {
+    const monaco = await import('monaco-editor')
+    const editor = getFocusedEditor(monaco)
+    if (editor) {
+      monacoAction(editor)
+      return
+    }
+    if (!nativeFallback) return
+    const el = document.activeElement as HTMLElement | null
+    if (!el) return
+    const isInput = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA'
+    const editable = isInput || el.isContentEditable
+    if (!editable) return
+    if (nativeFallback === 'selectAll' && isInput) {
+      ;(el as HTMLInputElement | HTMLTextAreaElement).select()
+      return
+    }
+    try {
+      document.execCommand(nativeFallback)
+    } catch {
+      // 某些浏览器安全策略下 execCommand 可能抛错；静默忽略
+    }
+  }
+}
+
+/**
+ * Run a Monaco editor action by name against the focused Monaco editor. Returns a promise
+ * so that the command framework can surface dynamic-import errors to its `.catch` handler.
+ */
+function runMonacoAction(actionId: string, source = 'menu'): () => Promise<void> {
+  return async () => {
+    const monaco = await import('monaco-editor')
+    const editor = getFocusedEditor(monaco)
+    if (editor) {
+      editor.trigger(source, actionId, null)
+    }
   }
 }
 
@@ -272,15 +285,7 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '在当前文件中查找',
       category: '编辑',
       shortcut: 'Cmd+F',
-      action: () => {
-        // 在 Monaco 中触发查找
-        import('monaco-editor').then(monaco => {
-          const editor = getFocusedEditor(monaco)
-          if (editor) {
-            editor.trigger('menu', 'actions.find', null)
-          }
-        })
-      }
+      action: runMonacoAction('actions.find')
     },
     {
       id: 'edit.replace',
@@ -288,14 +293,7 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '在当前文件中替换',
       category: '编辑',
       shortcut: 'Cmd+H',
-      action: () => {
-        import('monaco-editor').then(monaco => {
-          const editor = getFocusedEditor(monaco)
-          if (editor) {
-            editor.trigger('menu', 'editor.action.startFindReplaceAction', null)
-          }
-        })
-      }
+      action: runMonacoAction('editor.action.startFindReplaceAction')
     },
     // ============ 选择 ============
     {
@@ -314,28 +312,14 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       title: '展开选区',
       description: '向外扩展选中区域',
       category: '选择',
-      action: () => {
-        import('monaco-editor').then(monaco => {
-          const editor = getFocusedEditor(monaco)
-          if (editor) {
-            editor.trigger('menu', 'editor.action.smartSelect.expand', null)
-          }
-        })
-      }
+      action: runMonacoAction('editor.action.smartSelect.expand')
     },
     {
       id: 'selection.shrinkSelection',
       title: '缩小选区',
       description: '向内缩小选中区域',
       category: '选择',
-      action: () => {
-        import('monaco-editor').then(monaco => {
-          const editor = getFocusedEditor(monaco)
-          if (editor) {
-            editor.trigger('menu', 'editor.action.smartSelect.shrink', null)
-          }
-        })
-      }
+      action: runMonacoAction('editor.action.smartSelect.shrink')
     },
     // ============ 视图: 缩放 ============
     {
@@ -369,14 +353,7 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '跳转到指定行号',
       category: '转到',
       shortcut: 'Ctrl+G',
-      action: () => {
-        import('monaco-editor').then(monaco => {
-          const editor = getFocusedEditor(monaco)
-          if (editor) {
-            editor.trigger('menu', 'editor.action.gotoLine', null)
-          }
-        })
-      }
+      action: runMonacoAction('editor.action.gotoLine')
     },
     {
       id: 'go.goToSymbol',
@@ -384,14 +361,7 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '跳转到文件中的符号',
       category: '转到',
       shortcut: 'Cmd+Shift+O',
-      action: () => {
-        import('monaco-editor').then(monaco => {
-          const editor = getFocusedEditor(monaco)
-          if (editor) {
-            editor.trigger('menu', 'editor.action.quickOutline', null)
-          }
-        })
-      }
+      action: runMonacoAction('editor.action.quickOutline')
     },
     // ============ 帮助 ============
     {
@@ -447,10 +417,14 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '重新触发当前项目的完整索引',
       category: '智能',
       action: async () => {
-        deps.notificationStore.success('正在重新加载智能索引...')
         try {
-          await deps.intelligenceStore.reloadIndex()
-          deps.notificationStore.success('智能索引已重新加载')
+          deps.notificationStore.info('正在重新加载智能索引...')
+          const reloaded = await deps.intelligenceStore.reloadIndex()
+          if (reloaded) {
+            deps.notificationStore.success('智能索引已重新加载')
+          } else {
+            deps.notificationStore.info('当前没有可重新加载的项目')
+          }
         } catch (error) {
           console.error('Failed to reload index:', error)
           deps.notificationStore.error('重新加载智能索引失败')
