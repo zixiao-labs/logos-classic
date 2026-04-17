@@ -35,6 +35,43 @@ function getFocusedEditor(monaco: typeof import('monaco-editor')): import('monac
 }
 
 /**
+ * Run a Monaco Editor action against the focused editor, or fall back to the native
+ * clipboard/undo behavior for a focused <input>/<textarea>/contentEditable element so
+ * that menu-dispatched Edit commands work on non-Monaco inputs (e.g. the top search box).
+ */
+type NativeEditCommand = 'cut' | 'copy' | 'paste' | 'undo' | 'redo' | 'selectAll'
+
+function runEditCommand(
+  monacoAction: (editor: import('monaco-editor').editor.ICodeEditor) => void,
+  nativeFallback?: NativeEditCommand
+): () => void {
+  return () => {
+    void import('monaco-editor').then(monaco => {
+      const editor = getFocusedEditor(monaco)
+      if (editor) {
+        monacoAction(editor)
+        return
+      }
+      if (!nativeFallback) return
+      const el = document.activeElement as HTMLElement | null
+      if (!el) return
+      const isInput = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA'
+      const editable = isInput || el.isContentEditable
+      if (!editable) return
+      if (nativeFallback === 'selectAll' && isInput) {
+        ;(el as HTMLInputElement | HTMLTextAreaElement).select()
+        return
+      }
+      try {
+        document.execCommand(nativeFallback)
+      } catch {
+        // 某些浏览器安全策略下 execCommand 可能抛错；静默忽略
+      }
+    })
+  }
+}
+
+/**
  * Build the application's command definitions using the provided dependencies.
  *
  * @param deps - Dependency bag (stores, router, and UI callbacks) used to create each command's action and availability predicates
@@ -186,14 +223,7 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '撤销上一步操作',
       category: '编辑',
       shortcut: 'Cmd+Z',
-      action: () => {
-        import('monaco-editor').then(monaco => {
-          const editor = getFocusedEditor(monaco)
-          if (editor) {
-            editor.trigger('keyboard', 'undo', {})
-          }
-        })
-      }
+      action: runEditCommand(editor => editor.trigger('keyboard', 'undo', {}), 'undo')
     },
     {
       id: 'edit.redo',
@@ -201,14 +231,7 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '重做上一步操作',
       category: '编辑',
       shortcut: 'Cmd+Shift+Z',
-      action: () => {
-        import('monaco-editor').then(monaco => {
-          const editor = getFocusedEditor(monaco)
-          if (editor) {
-            editor.trigger('keyboard', 'redo', {})
-          }
-        })
-      }
+      action: runEditCommand(editor => editor.trigger('keyboard', 'redo', {}), 'redo')
     },
     {
       id: 'edit.cut',
@@ -216,14 +239,10 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '剪切选中内容',
       category: '编辑',
       shortcut: 'Cmd+X',
-      action: () => {
-        import('monaco-editor').then(monaco => {
-          const editor = getFocusedEditor(monaco)
-          if (editor) {
-            editor.trigger('keyboard', 'editor.action.clipboardCutAction', {})
-          }
-        })
-      }
+      action: runEditCommand(
+        editor => editor.trigger('keyboard', 'editor.action.clipboardCutAction', {}),
+        'cut'
+      )
     },
     {
       id: 'edit.copy',
@@ -231,14 +250,10 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '复制选中内容',
       category: '编辑',
       shortcut: 'Cmd+C',
-      action: () => {
-        import('monaco-editor').then(monaco => {
-          const editor = getFocusedEditor(monaco)
-          if (editor) {
-            editor.trigger('keyboard', 'editor.action.clipboardCopyAction', {})
-          }
-        })
-      }
+      action: runEditCommand(
+        editor => editor.trigger('keyboard', 'editor.action.clipboardCopyAction', {}),
+        'copy'
+      )
     },
     {
       id: 'edit.paste',
@@ -246,14 +261,10 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '粘贴剪贴板内容',
       category: '编辑',
       shortcut: 'Cmd+V',
-      action: () => {
-        import('monaco-editor').then(monaco => {
-          const editor = getFocusedEditor(monaco)
-          if (editor) {
-            editor.trigger('keyboard', 'editor.action.clipboardPasteAction', {})
-          }
-        })
-      }
+      action: runEditCommand(
+        editor => editor.trigger('keyboard', 'editor.action.clipboardPasteAction', {}),
+        'paste'
+      )
     },
     {
       id: 'edit.find',
@@ -293,14 +304,10 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '选中所有内容',
       category: '选择',
       shortcut: 'Cmd+A',
-      action: () => {
-        import('monaco-editor').then(monaco => {
-          const editor = getFocusedEditor(monaco)
-          if (editor) {
-            editor.trigger('keyboard', 'editor.action.selectAll', {})
-          }
-        })
-      }
+      action: runEditCommand(
+        editor => editor.trigger('keyboard', 'editor.action.selectAll', {}),
+        'selectAll'
+      )
     },
     {
       id: 'selection.expandSelection',

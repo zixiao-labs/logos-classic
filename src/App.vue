@@ -354,11 +354,11 @@ const commands = computed<Command[]>(() => {
   })
 })
 
-// 命令 ID → action 映射，供原生菜单 IPC 调用
+// 命令 ID → Command 映射，供原生菜单 IPC 调用（保留 when 守卫）
 const commandMap = computed(() => {
-  const map = new Map<string, () => void | Promise<void>>()
+  const map = new Map<string, Command>()
   for (const cmd of commands.value) {
-    map.set(cmd.id, cmd.action)
+    map.set(cmd.id, cmd)
   }
   return map
 })
@@ -471,18 +471,20 @@ onMounted(async () => {
   // 监听原生菜单点击事件，按命令 ID 调用对应的渲染端命令
   if (window.electronAPI?.onMenuCommand) {
     cleanupMenuCommandListener = window.electronAPI.onMenuCommand((commandId) => {
-      const action = commandMap.value.get(commandId)
-      if (action) {
-        try {
-          const result = action()
-          if (result instanceof Promise) {
-            result.catch(err => console.error(`Menu command "${commandId}" failed:`, err))
-          }
-        } catch (err) {
-          console.error(`Menu command "${commandId}" threw:`, err)
-        }
-      } else {
+      const command = commandMap.value.get(commandId)
+      if (!command) {
         console.warn(`Menu command "${commandId}" has no registered action`)
+        return
+      }
+      // 遵守命令面板一致的 when 守卫：当前不可用时静默忽略
+      if (typeof command.when === 'function' && !command.when()) return
+      try {
+        const result = command.action()
+        if (result instanceof Promise) {
+          result.catch(err => console.error(`Menu command "${commandId}" failed:`, err))
+        }
+      } catch (err) {
+        console.error(`Menu command "${commandId}" threw:`, err)
       }
     })
   }
