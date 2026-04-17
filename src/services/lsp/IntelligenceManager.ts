@@ -707,9 +707,7 @@ export class IntelligenceManager {
   async reloadProject(): Promise<void> {
     const rootPath = this.projectRoot
     if (!rootPath) return
-
-    await this.closeProject()
-    await this.openProject(rootPath)
+    await window.electronAPI.intelligence.reloadProject(rootPath)
   }
 
   /**

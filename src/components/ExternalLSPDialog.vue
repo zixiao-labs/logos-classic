@@ -75,12 +75,11 @@ const handleConfirm = async () => {
     // 重新加载智能索引
     await intelligenceStore.reloadIndex()
     notificationStore.success('外部语言服务器已配置，智能索引重新加载中')
+    emit('update:open', false)
   } catch (error) {
     console.error('Failed to configure external LSP:', error)
     notificationStore.error('配置外部语言服务器失败')
   }
-
-  emit('update:open', false)
 }
 
 const handleCancel = () => {

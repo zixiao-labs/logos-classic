@@ -1140,30 +1140,27 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
 
   // 重新加载项目索引
   ipcMain.handle('intelligence:reloadProject', async (_, rootPath: string) => {
-    // Serialize reloads per rootPath to avoid concurrent close/open/setProjectRoot operations
-    const existingReload = reloadLocks.get(rootPath)
-    if (existingReload) {
-      // Wait for existing reload to finish before starting a new one
-      await existingReload
-    }
-
-    // Start new reload and store the promise
-    const reloadPromise = (async () => {
-      try {
+    // Chain reloads per rootPath so queued callers don't race to start their own reload.
+    const previous = reloadLocks.get(rootPath) ?? Promise.resolve()
+    const reloadPromise = previous
+      .catch(() => undefined)
+      .then(async () => {
         await serviceManager.closeProject(rootPath)
         await serviceManager.openProject(rootPath)
 
         // 通知 daemon 重新设置项目根目录
         const daemon = getLanguageDaemonService(getMainWindow)
         daemon.setProjectRoot(rootPath)
-      } finally {
-        // Release lock after completion (success or failure)
-        reloadLocks.delete(rootPath)
-      }
-    })()
+      })
 
     reloadLocks.set(rootPath, reloadPromise)
-    await reloadPromise
+    try {
+      await reloadPromise
+    } finally {
+      if (reloadLocks.get(rootPath) === reloadPromise) {
+        reloadLocks.delete(rootPath)
+      }
+    }
   })
 
   // 文件同步

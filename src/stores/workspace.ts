@@ -97,17 +97,40 @@ export const useWorkspaceStore = defineStore('workspace', {
           }
         }
 
-        // Now set the new workspace state
-        this.workspaceFilePath = filePath
-        this.folders = resolvedFolders
-        this.settings = workspace.settings || {}
-
         // 打开第一个文件夹作为主根，然后添加其余文件夹
         if (resolvedFolders.length > 0) {
-          await fileExplorerStore.openFolder(resolvedFolders[0].path)
-          for (let i = 1; i < resolvedFolders.length; i++) {
-            await fileExplorerStore.addFolder(resolvedFolders[i].path)
+          const attached: WorkspaceFolder[] = []
+
+          const firstOk = await fileExplorerStore.openFolder(resolvedFolders[0].path)
+          if (!firstOk) {
+            const msg = `Failed to attach workspace root: ${resolvedFolders[0].path}`
+            console.error(`[Workspace] ${msg}`)
+            throw new Error(msg)
           }
+          attached.push(resolvedFolders[0])
+
+          for (let i = 1; i < resolvedFolders.length; i++) {
+            const ok = await fileExplorerStore.addFolder(resolvedFolders[i].path)
+            if (!ok) {
+              // Roll back previously attached roots so saved workspace doesn't diverge from explorer
+              for (const folder of attached) {
+                try {
+                  await fileExplorerStore.removeFolder(folder.path)
+                } catch (error) {
+                  console.error(`[Workspace] Rollback failed for ${folder.path}:`, error)
+                }
+              }
+              const msg = `Failed to attach workspace root: ${resolvedFolders[i].path}`
+              console.error(`[Workspace] ${msg}`)
+              throw new Error(msg)
+            }
+            attached.push(resolvedFolders[i])
+          }
+
+          // All roots attached — now commit workspace state
+          this.workspaceFilePath = filePath
+          this.folders = resolvedFolders
+          this.settings = workspace.settings || {}
 
           // 为每个文件夹打开智能系统
           for (const folder of resolvedFolders) {
@@ -120,6 +143,11 @@ export const useWorkspaceStore = defineStore('workspace', {
 
           // 触发重载索引
           await intelligenceStore.reloadIndex()
+        } else {
+          // 无文件夹的工作区仍然提交元数据
+          this.workspaceFilePath = filePath
+          this.folders = resolvedFolders
+          this.settings = workspace.settings || {}
         }
       } catch (error) {
         console.error('[Workspace] Failed to open workspace:', error)
@@ -179,6 +207,10 @@ export const useWorkspaceStore = defineStore('workspace', {
 
       const fileExplorerStore = useFileExplorerStore()
 
+      // 委托给 fileExplorerStore 来添加文件夹（处理文件树读取、监听等）
+      const added = await fileExplorerStore.addFolder(folderPath)
+      if (!added) return
+
       // 如果当前是单文件夹模式且没有工作区文件，从当前根创建工作区
       if (!this.workspaceFilePath && this.folders.length === 0 && fileExplorerStore.rootPath) {
         // Guard: only seed if not already the same path as we're adding
@@ -187,10 +219,6 @@ export const useWorkspaceStore = defineStore('workspace', {
         }
       }
 
-      // 委托给 fileExplorerStore 来添加文件夹（处理文件树读取、监听等）
-      await fileExplorerStore.addFolder(folderPath)
-
-      // Only mutate state after addFolder completes successfully
       this.folders.push({ path: folderPath })
 
       // 打开智能系统

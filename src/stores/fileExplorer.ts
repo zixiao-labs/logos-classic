@@ -120,6 +120,11 @@ export const useFileExplorerStore = defineStore('fileExplorer', {
         if (!folderPath) return false
       }
 
+      // 空窗口时第一个文件夹走 openFolder，确保单根渲染路径有可见根
+      if (!this.rootPath && this.rootPaths.length === 0) {
+        return this.openFolder(folderPath)
+      }
+
       // 检查是否已存在
       if (this.rootPaths.includes(folderPath)) return false
 

@@ -275,6 +275,7 @@ const handleClickOutside = () => {
               class="remove-root-btn"
               @click.stop="handleRemoveFolder(rootTree.rootPath)"
               title="从工作区移除"
+              aria-label="从工作区移除文件夹"
             >
               <mdui-icon-close></mdui-icon-close>
             </mdui-button-icon>
@@ -499,7 +500,9 @@ const handleClickOutside = () => {
   transition: opacity 0.15s;
 }
 
-.folder-name.multi-root:hover .remove-root-btn {
+.folder-name.multi-root:hover .remove-root-btn,
+.folder-name.multi-root:focus-within .remove-root-btn,
+.remove-root-btn:focus-visible {
   opacity: 1;
 }
 </style>
