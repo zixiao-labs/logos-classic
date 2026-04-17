@@ -30,7 +30,6 @@ export function buildAppMenu(window: BrowserWindow | null): void {
   const fileMenu: MenuItemConstructorOptions = {
     label: '文件',
     submenu: [
-      cmd(window, '新建文件', 'file.newFile', 'CmdOrCtrl+N'),
       cmd(window, '打开文件夹...', 'file.openFolder', 'CmdOrCtrl+O'),
       cmd(window, '添加文件夹到工作区...', 'workspace.addFolder'),
       cmd(window, '另存为工作区...', 'workspace.saveAs'),
@@ -116,7 +115,6 @@ export function buildAppMenu(window: BrowserWindow | null): void {
   const runMenu: MenuItemConstructorOptions = {
     label: '运行',
     submenu: [
-      cmd(window, '开始调试', 'run.startDebugging', 'F5'),
       cmd(window, '停止调试', 'run.stopDebugging', 'Shift+F5'),
       { type: 'separator' },
       cmd(window, '继续', 'run.continue', 'F5'),
@@ -128,10 +126,7 @@ export function buildAppMenu(window: BrowserWindow | null): void {
 
   const terminalMenu: MenuItemConstructorOptions = {
     label: '终端',
-    submenu: [
-      cmd(window, '新建终端', 'terminal.new', 'Ctrl+Shift+`'),
-      cmd(window, '切换终端面板', 'view.toggleTerminal', 'Ctrl+`')
-    ]
+    submenu: [cmd(window, '切换终端面板', 'view.toggleTerminal', 'Ctrl+`')]
   }
 
   const helpMenu: MenuItemConstructorOptions = {

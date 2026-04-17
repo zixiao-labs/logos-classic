@@ -185,10 +185,10 @@ function getMainWindow(): BrowserWindow | null {
 /**
  * Register all IPC handlers and wire main-process event handlers used by the application.
  *
- * This initializes handlers for app information, shell operations, window control, filesystem,
- * Git, terminals, package managers, intelligence/debug/remote/update/language/memory/extension
- * subsystems, WASM and ACP extensions, telemetry controls (Sentry enable/disable/query), and
- * feedback collection/submission.
+ * This initializes handlers for app information, shell operations, filesystem, Git, terminals,
+ * package managers, intelligence/debug/remote/update/language/memory/extension subsystems, WASM
+ * and ACP extensions, telemetry controls (Sentry enable/disable/query), and feedback
+ * collection/submission.
  */
 function registerAllHandlers() {
   // ============ 应用信息 ============

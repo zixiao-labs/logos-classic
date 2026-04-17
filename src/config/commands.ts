@@ -6,6 +6,7 @@ import { useThemeStore } from '@/stores/theme'
 import { useNotificationStore } from '@/stores/notification'
 import { useIntelligenceStore } from '@/stores/intelligence'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useDebugStore } from '@/stores/debug'
 
 export interface CommandDependencies {
   router: Router
@@ -15,6 +16,7 @@ export interface CommandDependencies {
   notificationStore: ReturnType<typeof useNotificationStore>
   intelligenceStore: ReturnType<typeof useIntelligenceStore>
   workspaceStore: ReturnType<typeof useWorkspaceStore>
+  debugStore: ReturnType<typeof useDebugStore>
   toggleSidebar: () => void
   toggleTerminalPanel: () => void
   openCommandPalette: () => void
@@ -23,18 +25,13 @@ export interface CommandDependencies {
 }
 
 /**
- * Get the currently focused editor, or fall back to the first editor if none are focused.
+ * Return the Monaco editor that currently holds text focus, or `null` if none does.
  *
- * @param monaco - The monaco-editor module
- * @returns The focused editor, or the first editor if none are focused, or null if no editors exist
+ * Does not fall back to an arbitrary editor — menu-dispatched Edit/Go actions must not
+ * target a stale editor when focus is on a non-Monaco control (search box, dialog, etc.).
  */
 function getFocusedEditor(monaco: typeof import('monaco-editor')): import('monaco-editor').editor.ICodeEditor | null {
-  const editors = monaco.editor.getEditors()
-  if (editors.length === 0) return null
-
-  // Find the editor with text focus
-  const focusedEditor = editors.find(e => e.hasTextFocus())
-  return focusedEditor ?? editors[0]
+  return monaco.editor.getEditors().find(e => e.hasTextFocus()) ?? null
 }
 
 /**
@@ -461,6 +458,52 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       action: () => {
         deps.showLSPSetupDialog()
       }
+    },
+    // ============ 运行 / 调试 ============
+    {
+      id: 'run.stopDebugging',
+      title: '停止调试',
+      description: '停止当前调试会话',
+      category: '运行',
+      shortcut: 'Shift+F5',
+      when: () => deps.debugStore.isDebugging,
+      action: () => deps.debugStore.stopDebugging()
+    },
+    {
+      id: 'run.continue',
+      title: '继续',
+      description: '从断点继续执行',
+      category: '运行',
+      shortcut: 'F5',
+      when: () => deps.debugStore.isDebugging,
+      action: () => deps.debugStore.continue()
+    },
+    {
+      id: 'run.stepOver',
+      title: '单步跳过',
+      description: '执行当前行后在下一行暂停',
+      category: '运行',
+      shortcut: 'F10',
+      when: () => deps.debugStore.isDebugging,
+      action: () => deps.debugStore.stepOver()
+    },
+    {
+      id: 'run.stepInto',
+      title: '单步进入',
+      description: '进入被调用的函数',
+      category: '运行',
+      shortcut: 'F11',
+      when: () => deps.debugStore.isDebugging,
+      action: () => deps.debugStore.stepInto()
+    },
+    {
+      id: 'run.stepOut',
+      title: '单步跳出',
+      description: '执行至当前函数返回',
+      category: '运行',
+      shortcut: 'Shift+F11',
+      when: () => deps.debugStore.isDebugging,
+      action: () => deps.debugStore.stepOut()
     }
   ]
 }

@@ -335,6 +335,7 @@ const commands = computed<Command[]>(() => {
     notificationStore,
     intelligenceStore,
     workspaceStore,
+    debugStore,
     toggleSidebar,
     toggleTerminalPanel,
     openCommandPalette,
