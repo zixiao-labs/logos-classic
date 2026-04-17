@@ -168,7 +168,14 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '撤销上一步操作',
       category: '编辑',
       shortcut: 'Cmd+Z',
-      action: () => document.execCommand('undo')
+      action: () => {
+        import('monaco-editor').then(monaco => {
+          const editors = monaco.editor.getEditors()
+          if (editors.length > 0) {
+            editors[0].trigger('keyboard', 'undo', {})
+          }
+        })
+      }
     },
     {
       id: 'edit.redo',
@@ -176,7 +183,14 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '重做上一步操作',
       category: '编辑',
       shortcut: 'Cmd+Shift+Z',
-      action: () => document.execCommand('redo')
+      action: () => {
+        import('monaco-editor').then(monaco => {
+          const editors = monaco.editor.getEditors()
+          if (editors.length > 0) {
+            editors[0].trigger('keyboard', 'redo', {})
+          }
+        })
+      }
     },
     {
       id: 'edit.cut',
@@ -184,7 +198,14 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '剪切选中内容',
       category: '编辑',
       shortcut: 'Cmd+X',
-      action: () => document.execCommand('cut')
+      action: () => {
+        import('monaco-editor').then(monaco => {
+          const editors = monaco.editor.getEditors()
+          if (editors.length > 0) {
+            editors[0].trigger('keyboard', 'editor.action.clipboardCutAction', {})
+          }
+        })
+      }
     },
     {
       id: 'edit.copy',
@@ -192,7 +213,14 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '复制选中内容',
       category: '编辑',
       shortcut: 'Cmd+C',
-      action: () => document.execCommand('copy')
+      action: () => {
+        import('monaco-editor').then(monaco => {
+          const editors = monaco.editor.getEditors()
+          if (editors.length > 0) {
+            editors[0].trigger('keyboard', 'editor.action.clipboardCopyAction', {})
+          }
+        })
+      }
     },
     {
       id: 'edit.paste',
@@ -200,7 +228,14 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '粘贴剪贴板内容',
       category: '编辑',
       shortcut: 'Cmd+V',
-      action: () => document.execCommand('paste')
+      action: () => {
+        import('monaco-editor').then(monaco => {
+          const editors = monaco.editor.getEditors()
+          if (editors.length > 0) {
+            editors[0].trigger('keyboard', 'editor.action.clipboardPasteAction', {})
+          }
+        })
+      }
     },
     {
       id: 'edit.find',
@@ -240,7 +275,14 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       description: '选中所有内容',
       category: '选择',
       shortcut: 'Cmd+A',
-      action: () => document.execCommand('selectAll')
+      action: () => {
+        import('monaco-editor').then(monaco => {
+          const editors = monaco.editor.getEditors()
+          if (editors.length > 0) {
+            editors[0].trigger('keyboard', 'editor.action.selectAll', {})
+          }
+        })
+      }
     },
     {
       id: 'selection.expandSelection',
@@ -362,8 +404,10 @@ export function createAppCommands(deps: CommandDependencies): Command[] {
       category: '工作区',
       action: async () => {
         try {
-          await deps.workspaceStore.saveWorkspaceAs()
-          deps.notificationStore.success('工作区已保存')
+          const saved = await deps.workspaceStore.saveWorkspaceAs()
+          if (saved) {
+            deps.notificationStore.success('工作区已保存')
+          }
         } catch (error) {
           console.error('Failed to save workspace:', error)
           deps.notificationStore.error('保存工作区失败')

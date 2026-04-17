@@ -114,8 +114,9 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     /**
      * 保存工作区为新文件（弹出保存对话框）
+     * @returns true if saved successfully, false if cancelled
      */
-    async saveWorkspaceAs() {
+    async saveWorkspaceAs(): Promise<boolean> {
       const fileExplorerStore = useFileExplorerStore()
       const defaultName = fileExplorerStore.rootFolderName || 'workspace'
 
@@ -125,9 +126,10 @@ export const useWorkspaceStore = defineStore('workspace', {
         filters: [{ name: 'Logos Workspace', extensions: ['logos-workspace.json'] }]
       })
 
-      if (!savePath) return // 用户取消
+      if (!savePath) return false // 用户取消
 
       await this.saveWorkspace(savePath)
+      return true
     },
 
     /**
