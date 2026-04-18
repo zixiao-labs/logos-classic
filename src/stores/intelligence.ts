@@ -325,6 +325,22 @@ export const useIntelligenceStore = defineStore('intelligence', {
     },
 
     /**
+     * 重新加载智能索引
+     * 关闭并重新打开当前项目，触发完整重新索引
+     *
+     * @returns `true` 表示已触发重载；`false` 表示当前没有活动项目，未执行任何操作
+     */
+    async reloadIndex(): Promise<boolean> {
+      const manager = getIntelligenceManager()
+      const rootPath = manager.getProjectRoot()
+      if (!rootPath) return false
+
+      this.indexingProgress = { ...DEFAULT_INDEXING_PROGRESS }
+      await manager.reloadProject()
+      return true
+    },
+
+    /**
      * 更新索引进度
      */
     setIndexingProgress(progress: IndexingProgress) {

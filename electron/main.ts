@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, protocol, shell } from 'electron'
 import { join, resolve, sep } from 'path'
 import * as fsSync from 'fs'
 import * as Sentry from '@sentry/electron/main'
+import { buildAppMenu } from './appMenu'
 import { registerFileSystemHandlers, registerFileWatcherHandlers, cleanupFileWatchers } from './services/fileService'
 import { registerGitHandlers, cleanupGitRepos } from './services/git'
 import { registerTerminalHandlers, cleanupTerminals } from './services/terminalService'
@@ -124,6 +125,14 @@ function disableSentry() {
 
 let mainWindow: BrowserWindow | null = null
 
+/**
+ * Create and show the main application BrowserWindow and register its behavior and event handlers.
+ *
+ * Creates a single main window with the app's visual and webPreferences configuration, loads the renderer
+ * (development server in dev mode or packaged index.html in production), opens external links in the system
+ * browser, shows the window when ready, installs the native application menu, and clears the shared
+ * `mainWindow` reference when closed.
+ */
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -131,8 +140,6 @@ function createWindow() {
     minWidth: 800,
     minHeight: 600,
     title: 'logos',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    trafficLightPosition: { x: 10, y: 10 },
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -142,6 +149,9 @@ function createWindow() {
     show: false,
     backgroundColor: '#1e1e1e'
   })
+
+  // 安装原生应用菜单（每次创建窗口时重新绑定，使菜单 click 指向当前窗口）
+  buildAppMenu(mainWindow)
 
   // 窗口准备好后显示
   mainWindow.once('ready-to-show', () => {
@@ -172,7 +182,14 @@ function getMainWindow(): BrowserWindow | null {
   return mainWindow
 }
 
-// 注册所有 IPC 处理程序
+/**
+ * Register all IPC handlers and wire main-process event handlers used by the application.
+ *
+ * This initializes handlers for app information, shell operations, filesystem, Git, terminals,
+ * package managers, intelligence/debug/remote/update/language/memory/extension subsystems, WASM
+ * and ACP extensions, telemetry controls (Sentry enable/disable/query), and feedback
+ * collection/submission.
+ */
 function registerAllHandlers() {
   // ============ 应用信息 ============
   ipcMain.handle('app:version', () => {
@@ -186,23 +203,6 @@ function registerAllHandlers() {
   // ============ Shell 操作 ============
   ipcMain.handle('shell:openExternal', (_event, url: string) => {
     return shell.openExternal(url)
-  })
-
-  // ============ 窗口控制 ============
-  ipcMain.on('window:minimize', () => {
-    mainWindow?.minimize()
-  })
-
-  ipcMain.on('window:maximize', () => {
-    if (mainWindow?.isMaximized()) {
-      mainWindow.unmaximize()
-    } else {
-      mainWindow?.maximize()
-    }
-  })
-
-  ipcMain.on('window:close', () => {
-    mainWindow?.close()
   })
 
   // ============ 文件系统操作 ============

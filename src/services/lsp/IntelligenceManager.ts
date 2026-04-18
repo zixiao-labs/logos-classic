@@ -673,6 +673,13 @@ export class IntelligenceManager {
   }
 
   /**
+   * 获取当前项目根路径
+   */
+  getProjectRoot(): string | null {
+    return this.projectRoot
+  }
+
+  /**
    * 打开项目
    */
   async openProject(rootPath: string): Promise<void> {
@@ -692,6 +699,15 @@ export class IntelligenceManager {
       }
       this.projectRoot = null
     }
+  }
+
+  /**
+   * 重新加载项目（关闭后重新打开，触发完整重新索引）
+   */
+  async reloadProject(): Promise<void> {
+    const rootPath = this.projectRoot
+    if (!rootPath) return
+    await window.electronAPI.intelligence.reloadProject(rootPath)
   }
 
   /**

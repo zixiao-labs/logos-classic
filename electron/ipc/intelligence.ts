@@ -110,6 +110,9 @@ export const intelligenceApi = {
   closeProject: (rootPath: string): Promise<void> =>
     ipcRenderer.invoke('intelligence:closeProject', rootPath),
 
+  reloadProject: (rootPath: string): Promise<void> =>
+    ipcRenderer.invoke('intelligence:reloadProject', rootPath),
+
   // ============ 语言服务器状态 ============
   getServerStatus: (language: string): Promise<LanguageServerStatus> =>
     ipcRenderer.invoke('intelligence:serverStatus', language),

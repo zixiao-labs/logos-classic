@@ -11,6 +11,28 @@
  * - Capability-based permission model
  * - Extension lifecycle management
  *
+ * ## Runtime Architecture Decision (2026-04)
+ *
+ * Current runtime: Node.js `node:wasi` (WASI Preview 1)
+ *
+ * Alternatives evaluated:
+ * - **Wasmtime + WASI** (as used by Zed editor): Production-grade, supports
+ *   WASI Preview 2 / Component Model, fuel-based execution limits, and
+ *   battle-tested sandboxing. However, requires native addon compilation
+ *   per platform, adds ~20-30MB binary size, and host functions must be
+ *   re-implemented in Rust/C or bridged.
+ *
+ * Decision: Stay with Node.js `node:wasi` for now. The extension ecosystem
+ * is nascent (v0.1.0), and Wasmtime integration overhead is not justified.
+ * The main risk (main-process blocking from synchronous WASM execution)
+ * should be mitigated by moving WASM execution to a Worker thread.
+ *
+ * TODO: Migrate WASM execution to a Worker thread to prevent main-process
+ * blocking on long-running extensions.
+ *
+ * TODO: Re-evaluate Wasmtime migration when extension ecosystem grows or
+ * WASI Preview 2 / Component Model features are needed.
+ *
  * @see https://github.com/zixiao-labs/WebAssembly-IDEs-Extension-standard
  */
 

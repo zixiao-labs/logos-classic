@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webFrame } from 'electron'
 
 /** 文件节点接口 */
 interface FileNode {
@@ -963,10 +963,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ============ Shell 操作 ============
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
 
-  // ============ 窗口控制 ============
-  minimize: () => ipcRenderer.send('window:minimize'),
-  maximize: () => ipcRenderer.send('window:maximize'),
-  close: () => ipcRenderer.send('window:close'),
+  // ============ 原生菜单事件 ============
+  onMenuCommand: (callback: (commandId: string) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, commandId: string) => callback(commandId)
+    ipcRenderer.on('menu:command', handler)
+    return () => ipcRenderer.removeListener('menu:command', handler)
+  },
+
+  // ============ 缩放控制 ============
+  zoom: {
+    getLevel: (): number => webFrame.getZoomLevel(),
+    setLevel: (level: number): void => { webFrame.setZoomLevel(level) },
+    zoomIn: (): void => { webFrame.setZoomLevel(webFrame.getZoomLevel() + 1) },
+    zoomOut: (): void => { webFrame.setZoomLevel(webFrame.getZoomLevel() - 1) },
+    resetZoom: (): void => { webFrame.setZoomLevel(0) },
+  },
 
   // ============ 遥测控制 ============
   telemetry: {
@@ -2051,6 +2062,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     closeProject: (rootPath: string): Promise<void> =>
       ipcRenderer.invoke('intelligence:closeProject', rootPath),
 
+    reloadProject: (rootPath: string): Promise<void> =>
+      ipcRenderer.invoke('intelligence:reloadProject', rootPath),
+
     // ============ 语言服务器状态 ============
     getServerStatus: (language: string): Promise<LanguageServerStatus> =>
       ipcRenderer.invoke('intelligence:serverStatus', language),
@@ -2990,10 +3004,17 @@ declare global {
       // Shell 操作
       openExternal: (url: string) => Promise<void>
 
-      // 窗口控制
-      minimize: () => void
-      maximize: () => void
-      close: () => void
+      // 原生菜单事件
+      onMenuCommand: (callback: (commandId: string) => void) => () => void
+
+      // 缩放控制
+      zoom: {
+        getLevel: () => number
+        setLevel: (level: number) => void
+        zoomIn: () => void
+        zoomOut: () => void
+        resetZoom: () => void
+      }
 
       // 遥测控制
       telemetry?: {
@@ -3614,6 +3635,7 @@ declare global {
         // 项目管理
         openProject: (rootPath: string) => Promise<void>
         closeProject: (rootPath: string) => Promise<void>
+        reloadProject: (rootPath: string) => Promise<void>
 
         // 语言服务器状态
         getServerStatus: (language: string) => Promise<LanguageServerStatus>

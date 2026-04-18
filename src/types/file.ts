@@ -58,10 +58,14 @@ export interface FileSystemAPI {
 
 /** 文件资源管理器 Store 状态 */
 export interface FileExplorerState {
-  /** 根目录路径 */
+  /** 根目录路径（兼容：返回第一个根） */
   rootPath: string | null
-  /** 文件树 */
+  /** 所有根目录路径（多工作区） */
+  rootPaths: string[]
+  /** 文件树（单根模式） */
   tree: FileNode[]
+  /** 多根文件树 */
+  trees: Record<string, FileNode[]>
   /** 当前选中的路径 */
   selectedPath: string | null
   /** 是否正在加载 */

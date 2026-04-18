@@ -1105,7 +1105,22 @@ class IntelligenceServiceManager {
 // 全局服务管理器实例
 const serviceManager = new IntelligenceServiceManager()
 
-// ============ IPC 处理程序注册 ============
+// Per-root reload serialization: ensures only one reload runs for a given rootPath at a time
+const reloadLocks = new Map<string, Promise<void>>()
+
+/**
+ * Register IPC handlers used by the intelligence (language/IDE) subsystem.
+ *
+ * Sets up Electron ipcMain handlers for project lifecycle (open/close/reload), file synchronization,
+ * native-language code intelligence (completions, definitions, references, diagnostics, hover,
+ * signature help, inlay hints, rename, refactors), service and server status queries, hybrid/LSP
+ * detection and management, external LSP settings, project analysis, and project intelligence
+ * settings persistence. Handlers route requests to the TypeScript native service manager or to the
+ * logos-daemon path (via languageDaemonService) as appropriate.
+ *
+ * @param getMainWindow - A callback that returns the current BrowserWindow instance or `null`.
+ *   Used by handlers to send progress/status updates and to obtain the language daemon service.
+ */
 
 export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow | null): void {
   serviceManager.setMainWindow(getMainWindow)
@@ -1121,6 +1136,31 @@ export function registerIntelligenceHandlers(getMainWindow: () => BrowserWindow 
 
   ipcMain.handle('intelligence:closeProject', async (_, rootPath: string) => {
     await serviceManager.closeProject(rootPath)
+  })
+
+  // 重新加载项目索引
+  ipcMain.handle('intelligence:reloadProject', async (_, rootPath: string) => {
+    // Chain reloads per rootPath so queued callers don't race to start their own reload.
+    const previous = reloadLocks.get(rootPath) ?? Promise.resolve()
+    const reloadPromise = previous
+      .catch(() => undefined)
+      .then(async () => {
+        await serviceManager.closeProject(rootPath)
+        await serviceManager.openProject(rootPath)
+
+        // 通知 daemon 重新设置项目根目录
+        const daemon = getLanguageDaemonService(getMainWindow)
+        daemon.setProjectRoot(rootPath)
+      })
+
+    reloadLocks.set(rootPath, reloadPromise)
+    try {
+      await reloadPromise
+    } finally {
+      if (reloadLocks.get(rootPath) === reloadPromise) {
+        reloadLocks.delete(rootPath)
+      }
+    }
   })
 
   // 文件同步

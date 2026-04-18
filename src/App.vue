@@ -25,6 +25,7 @@ import { AgentPanel } from '@/components/Agent'
 import ExtensionViewPanel from '@/components/Extensions/ExtensionViewPanel.vue'
 import TelemetryConsentDialog from '@/components/TelemetryConsentDialog.vue'
 import LSPSetupDialog from '@/components/LSPSetupDialog.vue'
+import ExternalLSPDialog from '@/components/ExternalLSPDialog.vue'
 import FeedbackReportDialog from '@/components/FeedbackReportDialog.vue'
 import NotificationContainer from '@/components/common/NotificationContainer.vue'
 import { UpdateNotificationBar } from '@/components/Update'
@@ -39,6 +40,7 @@ import { useExtensionStatusBarStore } from '@/stores/extensionStatusBar'
 import { useProblemsStore } from '@/stores/problems'
 import { useGitGraphStore } from '@/stores/gitGraph'
 import { createAppCommands } from '@/config/commands'
+import { useWorkspaceStore } from '@/stores/workspace'
 import * as monaco from 'monaco-editor'
 import { useAppShortcuts } from '@/composables/useAppShortcuts'
 import { useAppLifecycle } from '@/composables/useAppLifecycle'
@@ -86,6 +88,7 @@ const remoteStore = useRemoteStore()
 const debugStore = useDebugStore()
 const updateStore = useUpdateStore()
 const gitGraphStore = useGitGraphStore()
+const workspaceStore = useWorkspaceStore()
 
 const commandPaletteRef = ref<InstanceType<typeof CommandPalette> | null>(null)
 const commandCenterRef = ref<HTMLElement | null>(null)
@@ -110,6 +113,9 @@ let hdrCleanup: (() => void) | null = null
 
 // 反馈对话框引用
 const feedbackDialogRef = ref<InstanceType<typeof FeedbackReportDialog> | null>(null)
+
+// 外部 LSP 配置对话框
+const showExternalLSPDialog = ref(false)
 
 // UI 状态
 const sidebarOpen = ref(true)
@@ -327,10 +333,14 @@ const commands = computed<Command[]>(() => {
     fileExplorerStore,
     themeStore,
     notificationStore,
+    intelligenceStore,
+    workspaceStore,
+    debugStore,
     toggleSidebar,
     toggleTerminalPanel,
     openCommandPalette,
-    openQuickOpen
+    openQuickOpen,
+    showLSPSetupDialog: () => { showExternalLSPDialog.value = true }
   })
   return baseCommands.map(command => {
     const action = command.action
@@ -343,6 +353,17 @@ const commands = computed<Command[]>(() => {
     }
   })
 })
+
+// 命令 ID → Command 映射，供原生菜单 IPC 调用（保留 when 守卫）
+const commandMap = computed(() => {
+  const map = new Map<string, Command>()
+  for (const cmd of commands.value) {
+    map.set(cmd.id, cmd)
+  }
+  return map
+})
+
+let cleanupMenuCommandListener: (() => void) | null = null
 
 const activeExtensionContainerId = computed(() => {
   return activeSidebarPanel.value.startsWith('ext:') ? activeSidebarPanel.value.replace('ext:', '') : null
@@ -446,6 +467,27 @@ onMounted(async () => {
   window.addEventListener('extensions:show-commands', handleExtensionShowCommands)
   window.addEventListener('extensions:quick-open', handleExtensionQuickOpen)
   window.addEventListener('logos:revealInGitGraph', handleRevealInGitGraph)
+
+  // 监听原生菜单点击事件，按命令 ID 调用对应的渲染端命令
+  if (window.electronAPI?.onMenuCommand) {
+    cleanupMenuCommandListener = window.electronAPI.onMenuCommand((commandId) => {
+      const command = commandMap.value.get(commandId)
+      if (!command) {
+        console.warn(`Menu command "${commandId}" has no registered action`)
+        return
+      }
+      // 遵守命令面板一致的 when 守卫：当前不可用时静默忽略
+      if (typeof command.when === 'function' && !command.when()) return
+      try {
+        const result = command.action()
+        if (result instanceof Promise) {
+          result.catch(err => console.error(`Menu command "${commandId}" failed:`, err))
+        }
+      } catch (err) {
+        console.error(`Menu command "${commandId}" threw:`, err)
+      }
+    })
+  }
   // 监听问题变化
   problemsStore.refreshFromMonaco()
   problemsSubscription = monaco.editor.onDidChangeMarkers(() => {
@@ -531,6 +573,9 @@ onUnmounted(() => {
   window.removeEventListener('extensions:show-commands', handleExtensionShowCommands)
   window.removeEventListener('extensions:quick-open', handleExtensionQuickOpen)
   window.removeEventListener('logos:revealInGitGraph', handleRevealInGitGraph)
+
+  cleanupMenuCommandListener?.()
+  cleanupMenuCommandListener = null
 
   if (problemsSubscription) {
     problemsSubscription.dispose()
@@ -890,6 +935,7 @@ onUnmounted(() => {
 
     <!-- LSP 设置对话框 (遥测同意后显示) -->
     <LSPSetupDialog />
+    <ExternalLSPDialog v-model:open="showExternalLSPDialog" />
 
     <!-- 反馈上报对话框 (Cmd/Ctrl + Shift + F 触发) -->
     <FeedbackReportDialog ref="feedbackDialogRef" />
@@ -926,7 +972,6 @@ onUnmounted(() => {
   background: var(--mdui-color-surface-container);
   border-right: 1px solid var(--mdui-color-outline-variant);
   padding: 8px 0;
-  padding-top: 38px; /* macOS 窗口控制按钮空间 */
 }
 
 .activity-bar-top,
@@ -966,7 +1011,6 @@ onUnmounted(() => {
   border-right: 1px solid var(--mdui-color-outline-variant);
   overflow: hidden;
   transition: width 0.15s ease;
-  padding-top: 38px; /* macOS 窗口控制按钮空间 */
 }
 
 .sidebar.collapsed {
@@ -1025,7 +1069,6 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: 38px; /* macOS 窗口控制按钮空间 */
 }
 
 /* 顶部命令/搜索栏 */
@@ -1321,6 +1364,7 @@ onUnmounted(() => {
 /* 状态栏 */
 .status-bar {
   grid-column: 1 / -1;
+  grid-row: 2;
   display: flex;
   justify-content: space-between;
   align-items: center;

@@ -19,6 +19,7 @@ import '@mdui/icons/folder-open.js'
 import '@mdui/icons/edit.js'
 import '@mdui/icons/delete.js'
 import '@mdui/icons/content-copy.js'
+import '@mdui/icons/close.js'
 
 const fileExplorerStore = useFileExplorerStore()
 const editorStore = useEditorStore()
@@ -48,6 +49,11 @@ const deleteItemName = ref('')
 // 打开文件夹
 const handleOpenFolder = async () => {
   await fileExplorerStore.openFolder()
+}
+
+// 从工作区移除文件夹
+const handleRemoveFolder = async (rootPath: string) => {
+  await fileExplorerStore.removeFolder(rootPath)
 }
 
 // 刷新
@@ -249,26 +255,41 @@ const handleClickOutside = () => {
       </div>
     </div>
 
-    <!-- 文件夹名称 -->
-    <div v-if="fileExplorerStore.hasOpenFolder" class="folder-name">
-      <mdui-icon-folder-open></mdui-icon-folder-open>
-      <span>{{ fileExplorerStore.rootFolderName }}</span>
-    </div>
-
-    <!-- 文件树 -->
+    <!-- 文件树 (多根或单根) -->
     <div v-if="fileExplorerStore.hasOpenFolder" class="tree-container">
       <div v-if="fileExplorerStore.loading" class="loading">
         <mdui-circular-progress></mdui-circular-progress>
       </div>
-      <FileTree
-        v-else
-        :tree="fileExplorerStore.tree"
-        :selected-path="fileExplorerStore.selectedPath"
-        @select="handleSelect"
-        @toggle="handleToggle"
-        @open="handleOpen"
-        @contextmenu="handleContextMenu"
-      />
+      <template v-else>
+        <!-- 多根模式：每个根显示为可折叠的区段 -->
+        <div
+          v-for="rootTree in fileExplorerStore.allTrees"
+          :key="rootTree.rootPath"
+          class="root-section"
+        >
+          <div class="folder-name" :class="{ 'multi-root': fileExplorerStore.isMultiRoot }">
+            <mdui-icon-folder-open></mdui-icon-folder-open>
+            <span>{{ rootTree.rootName }}</span>
+            <mdui-button-icon
+              v-if="fileExplorerStore.isMultiRoot"
+              class="remove-root-btn"
+              @click.stop="handleRemoveFolder(rootTree.rootPath)"
+              title="从工作区移除"
+              aria-label="从工作区移除文件夹"
+            >
+              <mdui-icon-close></mdui-icon-close>
+            </mdui-button-icon>
+          </div>
+          <FileTree
+            :tree="rootTree.nodes"
+            :selected-path="fileExplorerStore.selectedPath"
+            @select="handleSelect"
+            @toggle="handleToggle"
+            @open="handleOpen"
+            @contextmenu="handleContextMenu"
+          />
+        </div>
+      </template>
     </div>
 
     <!-- 未打开文件夹 -->
@@ -451,5 +472,37 @@ const handleClickOutside = () => {
 .no-folder p {
   margin: 0;
   font-size: 14px;
+}
+
+/* 多根工作区 */
+.root-section {
+  border-bottom: 1px solid var(--mdui-color-outline-variant);
+}
+
+.root-section:last-child {
+  border-bottom: none;
+}
+
+.folder-name.multi-root {
+  position: relative;
+  cursor: pointer;
+  background: var(--mdui-color-surface-container);
+}
+
+.folder-name.multi-root:hover {
+  background: var(--mdui-color-surface-container-high);
+}
+
+.remove-root-btn {
+  --mdui-comp-button-icon-size: 20px;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.folder-name.multi-root:hover .remove-root-btn,
+.folder-name.multi-root:focus-within .remove-root-btn,
+.remove-root-btn:focus-visible {
+  opacity: 1;
 }
 </style>
