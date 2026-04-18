@@ -47,15 +47,18 @@ export function buildAppMenu(window: BrowserWindow | null): void {
     ]
   }
 
+  // 标准编辑操作使用 Electron 内建 role，由 webContents.cut/copy/paste 等同步触发
+  // 原生 DOM 事件。若改用 click 派发到渲染进程，异步 IPC 会丢失剪贴板所需的用户手势
+  // 上下文，导致复制/粘贴失效（Monaco 与原生 input 均会失败）。
   const editMenu: MenuItemConstructorOptions = {
     label: '编辑',
     submenu: [
-      cmd(window, '撤销', 'edit.undo', 'CmdOrCtrl+Z'),
-      cmd(window, '重做', 'edit.redo', 'CmdOrCtrl+Shift+Z'),
+      { role: 'undo', label: '撤销' },
+      { role: 'redo', label: '重做' },
       { type: 'separator' },
-      cmd(window, '剪切', 'edit.cut', 'CmdOrCtrl+X'),
-      cmd(window, '复制', 'edit.copy', 'CmdOrCtrl+C'),
-      cmd(window, '粘贴', 'edit.paste', 'CmdOrCtrl+V'),
+      { role: 'cut', label: '剪切' },
+      { role: 'copy', label: '复制' },
+      { role: 'paste', label: '粘贴' },
       { type: 'separator' },
       cmd(window, '查找', 'edit.find', 'CmdOrCtrl+F'),
       cmd(window, '替换', 'edit.replace', 'CmdOrCtrl+H')
@@ -65,7 +68,7 @@ export function buildAppMenu(window: BrowserWindow | null): void {
   const selectionMenu: MenuItemConstructorOptions = {
     label: '选择',
     submenu: [
-      cmd(window, '全选', 'selection.selectAll', 'CmdOrCtrl+A'),
+      { role: 'selectAll', label: '全选' },
       { type: 'separator' },
       cmd(window, '展开选区', 'selection.expandSelection', 'CmdOrCtrl+Shift+Right'),
       cmd(window, '缩小选区', 'selection.shrinkSelection', 'CmdOrCtrl+Shift+Left')
