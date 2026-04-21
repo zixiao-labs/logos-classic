@@ -1,12 +1,14 @@
 <div align="center">
 
-# Logos
+# Logos (classic)
 
 
 <img src="docs/assets/Logosicon-iOS-Default-1024x1024@1x.png" alt="logos Logo" width="128" height="128">
 
 
 **A Modern, Lightweight Code Editor**
+
+Due to excessive technical debt and numerous bugs, we will be refactoring into Logos Workstation, and this project will be discontinued.
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Electron](https://img.shields.io/badge/electron-40+-47848F.svg)](https://electronjs.org)
